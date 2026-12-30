@@ -1,0 +1,722 @@
+(function() {
+  'use strict';
+
+  const D = window.RFT_DATA;
+  const S = window.RFT_SIM;
+  const TD = window.RFT_TD_DATA;
+  const TS = window.RFT_TD_SIM;
+  const TA = window.RFT_TD_ART;
+  const SFX = window.RFT_AUDIO;
+
+  const KEY_TD_RUN = D.STORAGE_PREFIX + 'td_run';
+  const KEY_META   = D.STORAGE_PREFIX + 'meta';
+
+  const $ = id => document.getElementById(id);
+
+  let tdRun = null;
+  let tdPhase = 'idle'; // 'idle' | 'prep' | 'wave' | 'summary'
+  let tdSpeed = 1;
+  let tdPaused = false;
+  let waveSim = null;
+  let selectedSlot = -1;
+  let dragSlot = -1;
+  let dragMoved = false;
+  let dragStart = { x: 0, y: 0 };
+  let dragCur = { x: 0, y: 0 };
+  let hoverSlot = -1;
+  let tdBannerT = 0;
+  let tdLayout = null;
+  let unlockQueue = [];
+
+  const vfx = new TA.TdVFX();
+  const canvas = $('tdArena');
+  const ctx = canvas.getContext('2d');
+
+  function getMeta() {
+    try {
+      const raw = localStorage.getItem(KEY_META);
+      const base = S.defaultMeta();
+      const m = raw ? Object.assign(base, JSON.parse(raw), { upgrades: Object.assign(base.upgrades, JSON.parse(raw).upgrades || {}) }) : base;
+      return TS.ensureTdMeta(m);
+    } catch (e) { return TS.ensureTdMeta(S.defaultMeta()); }
+  }
+  function saveMeta(m) {
+    try { localStorage.setItem(KEY_META, JSON.stringify(m)); } catch (e) {}
+    if (window.RFT_APP && window.RFT_APP.syncMeta) window.RFT_APP.syncMeta();
+  }
+  function loadTdRun() {
+    try { const raw = localStorage.getItem(KEY_TD_RUN); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function saveTdRun() {
+    try {
+      if (tdRun && !tdRun.over) localStorage.setItem(KEY_TD_RUN, JSON.stringify(tdRun));
+      else localStorage.removeItem(KEY_TD_RUN);
+    } catch (e) {}
+  }
+
+  function showTdBanner(txt, ms) {
+    const b = $('tdBanner');
+    b.textContent = txt;
+    b.classList.remove('hidden');
+    tdBannerT = (ms || 1800) / 1000;
+  }
+
+  function resizeTd() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(200, Math.floor(rect.width));
+    const h = Math.max(200, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr; canvas.height = h * dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tdLayout = TA.computeTdLayout(w, h);
+  }
+
+  // Modal helpers (reuses the single shared modal shell in index.html!)
+  function openModal(title, html, opts) {
+    window.RFT_APP.openModal(title, html, opts);
+  }
+  function closeModal(force) {
+    window.RFT_APP.closeModal(force);
+    if (tdPaused && tdPhase === 'wave') tdPaused = false;
+  }
+
+  function checkAndCelebrateUnlocks() {
+    const m = getMeta();
+    const newly = TS.checkUnlocks(m, tdRun);
+    if (newly.length) {
+      saveMeta(m);
+      for (const tid of newly) unlockQueue.push(tid);
+      if (tdPhase !== 'summary' && (!tdRun || !tdRun.pendingChoice)) showNextUnlock();
+    }
+  }
+
+  function showNextUnlock() {
+    if (!unlockQueue.length) return;
+    const tid = unlockQueue.shift();
+    const tr = D.TROOP_MAP[tid];
+    const spec = TD.TD_SPECS[tid];
+    SFX.merge3();
+    const html = `
+      <div class="card-row active" style="text-align:center">
+        <b style="font-size:20px;color:var(--gold)">🎉 NEW HERO UNLOCKED!</b>
+        <b style="font-size:18px;color:var(--cyan)">${tr.name}</b>
+        <span style="font-size:13px">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</span>
+      </div>
+      <div class="card-row">
+        <b>Signature Defense Kit</b>
+        <span style="color:var(--muted)">${spec.kitDesc}</span>
+      </div>
+      <button id="unOk" class="primary">Awesome!</button>
+    `;
+    openModal('Hero Unlocked!', html);
+    $('unOk').onclick = () => {
+      closeModal(true);
+      if (unlockQueue.length) showNextUnlock();
+      else if (tdRun && tdRun.pendingChoice) openTdChoiceModal();
+    };
+  }
+
+  // ---- Start / Continue Forge Defense ----
+  function startTdRun(customLoadout) {
+    SFX.tap();
+    const m = getMeta();
+    tdRun = TS.createTdRun(m, customLoadout || m.loadout);
+    saveTdRun();
+    enterTd();
+  }
+
+  function continueTdRun() {
+    SFX.tap();
+    const saved = loadTdRun();
+    if (!saved || saved.over) return startTdRun();
+    tdRun = saved;
+    enterTd();
+  }
+
+  function enterTd() {
+    $('menuScreen').classList.add('hidden');
+    $('app').classList.add('hidden');
+    $('tdApp').classList.remove('hidden');
+    tdPhase = 'prep';
+    waveSim = null;
+    selectedSlot = -1;
+    resizeTd();
+    renderTdUI();
+    if (tdRun.pendingChoice) openTdChoiceModal();
+  }
+
+  function exitToMenu() {
+    tdPaused = false;
+    saveTdRun();
+    $('tdApp').classList.add('hidden');
+    tdPhase = 'idle';
+    window.RFT_APP.showMainMenu();
+  }
+
+  // ---- Render TD UI ----
+  function renderTdUI() {
+    if (!tdRun) return;
+    const isBoss = (tdRun.wave % 10 === 0);
+    const wEl = $('tdHudWave');
+    wEl.textContent = (tdRun.endless ? '♾️ ' : '') + (isBoss ? '👑 W' : 'W') + tdRun.wave;
+    wEl.className = 'hud-pill' + (isBoss ? ' boss' : '');
+    $('tdHudHp').textContent = '❤️ ' + tdRun.hp;
+    $('tdHudSparks').textContent = '⚡ ' + tdRun.sparks;
+    $('tdBtnSpeed').textContent = tdSpeed + '×';
+
+    const wavePreview = TS.generateTdWave(tdRun.wave);
+    $('tdWaveTag').textContent = (isBoss ? '👑 ' : '') + wavePreview.name;
+
+    // Active Traits from distinct heroes on the 18-tile grid
+    const tr = S.computeTraits(tdRun.slots.filter(Boolean), []);
+    const sorted = Object.keys(D.TRAITS).filter(id => tr.counts[id] > 0)
+      .sort((a, b) => (tr.active[b] ? 10 : 0) + tr.counts[b] - ((tr.active[a] ? 10 : 0) + tr.counts[a]));
+    $('tdTraitStrip').innerHTML = sorted.map(id => {
+      const def = D.TRAITS[id];
+      const cnt = tr.counts[id];
+      const act = tr.active[id];
+      const cls = act ? (act.need >= 6 ? 'tchip tier3' : (act.need >= 4 ? 'tchip tier2' : 'tchip on')) : 'tchip';
+      const nextNeed = def.thresholds.find(x => x > cnt) || 6;
+      return `<button class="${cls}" data-tdtrait="${id}">${def.icon} ${cnt}/${act ? act.need : nextNeed}</button>`;
+    }).join('');
+
+    // Bottom Controls
+    const sCost = TS.getSummonCost(tdRun);
+    const openCount = tdRun.slots.filter(x => !x).length;
+    const sBtn = $('tdBtnSummon');
+    sBtn.innerHTML = `<span>Summon</span><span style="color:var(--gold)">${sCost}⚡</span>`;
+    sBtn.disabled = openCount === 0 || tdRun.sparks < sCost;
+
+    const minPuCost = tdRun.powerUpOffer
+      ? Math.min(...tdRun.powerUpOffer.filter(o => !o.bought).map(o => TS.getPowerUpCost(tdRun, o.troopId)))
+      : 15;
+    const puBtn = $('tdBtnPowerUp');
+    puBtn.innerHTML = `<span>⚡ Power-Up</span><span style="color:var(--gold)">${Number.isFinite(minPuCost) ? minPuCost + '⚡' : ''}</span>`;
+
+    const odBtn = $('tdBtnOdds');
+    if (tdRun.summonOddsLv >= 5) {
+      odBtn.textContent = 'Odds MAX';
+      odBtn.disabled = true;
+    } else {
+      const oc = TD.SUMMON_ODDS[tdRun.summonOddsLv].cost;
+      odBtn.innerHTML = `<span>Odds Lv${tdRun.summonOddsLv}</span><span style="color:var(--gold)">${oc}⚡</span>`;
+      odBtn.disabled = tdRun.sparks < oc;
+    }
+
+    const wBtn = $('tdBtnWave');
+    if (tdPhase === 'wave') {
+      wBtn.textContent = tdRun.autoWave ? '🔄 Auto ON' : '⚔️ Wave Live';
+      wBtn.className = tdRun.autoWave ? 'green' : '';
+    } else {
+      wBtn.textContent = isBoss ? '👑 BOSS WAVE' : '▶ START WAVE';
+      wBtn.className = 'primary';
+    }
+
+    renderTdSelBar();
+  }
+
+  function renderTdSelBar() {
+    const bar = $('tdSelBar');
+    if (selectedSlot < 0 || !tdRun || !tdRun.slots[selectedSlot]) {
+      bar.classList.add('hidden');
+      return;
+    }
+    const h = tdRun.slots[selectedSlot];
+    const tr = D.TROOP_MAP[h.troopId];
+    const td = TD.TD_TIERS[h.tier];
+    const puN = (tdRun.powerUps[h.troopId] || []).length;
+    $('tdSelName').innerHTML = `<span style="color:${td.color}">● ${td.short}</span> ${tr.name}${puN ? ' (+' + puN + '⚡)' : ''}`;
+    $('tdBtnSelSell').textContent = `Sell +${Math.round(6 * Math.pow(h.tier, 1.75))}⚡`;
+    bar.classList.remove('hidden');
+  }
+
+  // ---- Modals: Hero Power-Ups, Hero Info, Roster & Loadout, Choices, Pause, Summary ----
+  function openPowerUpShopModal() {
+    if (!tdRun) return;
+    if (!tdRun.powerUpOffer || tdRun.powerUpOffer.every(o => o.bought)) TS.rollPowerUpOffer(tdRun, false);
+    const rc = TS.getRerollOfferCost(tdRun);
+    const cards = tdRun.powerUpOffer.map((o, idx) => {
+      const tr = D.TROOP_MAP[o.troopId];
+      const cost = TS.getPowerUpCost(tdRun, o.troopId);
+      const owned = (tdRun.powerUps[o.troopId] || []).length;
+      const canAfford = tdRun.sparks >= cost && !o.bought;
+      return `<button class="choice-btn" data-pubuy="${idx}" ${canAfford ? '' : 'disabled'}>
+        <div class="row-top" style="width:100%"><b>${o.icon} ${o.name} · ${tr.name}</b><span style="color:var(--gold);font-weight:900">${o.bought ? 'BOUGHT' : cost + '⚡'}</span></div>
+        <span>${o.desc} (Owned: ${owned} · applies to all copies)</span>
+      </button>`;
+    }).join('');
+    const html = `
+      <div class="row-top" style="font-size:12px;color:var(--cyan)">
+        <span>Your Sparks: <b>${tdRun.sparks}⚡</b></span>
+        <button id="puReroll" ${tdRun.sparks < rc ? 'disabled' : ''}>🔄 Reroll (${rc}⚡)</button>
+      </div>
+      ${cards}
+    `;
+    openModal('⚡ Hero Power-Ups', html);
+    $('modalBody').querySelectorAll('[data-pubuy]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.dataset.pubuy, 10);
+        const res = TS.buyPowerUp(tdRun, idx);
+        if (res.ok) {
+          SFX.levelUp();
+          saveTdRun();
+          renderTdUI();
+          checkAndCelebrateUnlocks();
+          if (!unlockQueue.length) openPowerUpShopModal();
+        }
+      };
+    });
+    const rr = $('puReroll');
+    if (rr) rr.onclick = () => {
+      if (TS.rollPowerUpOffer(tdRun, true)) {
+        SFX.roll(); saveTdRun(); renderTdUI(); openPowerUpShopModal();
+      }
+    };
+  }
+
+  function openTdHeroInfoModal(slotIdx) {
+    const h = tdRun && tdRun.slots[slotIdx];
+    if (!h) return;
+    const tr = D.TROOP_MAP[h.troopId];
+    const spec = TD.TD_SPECS[h.troopId];
+    const td = TD.TD_TIERS[h.tier];
+    const nextTd = TD.TD_TIERS[h.tier + 1];
+    const st = TS.computeHeroStats(tdRun, slotIdx);
+    const pus = tdRun.powerUps[h.troopId] || [];
+    const puHtml = pus.length
+      ? pus.map(p => `<span class="tpill hit">${p.icon} ${p.name}</span>`).join('')
+      : '<span style="color:var(--muted);font-size:12px">No Power-Ups yet — buy via ⚡ Power-Up or merge to Red!</span>';
+    const tierBar = [1, 2, 3, 4].map(t => {
+      const def = TD.TD_TIERS[t];
+      return `<span class="tpill" style="border-color:${def.color};color:${def.color};${h.tier === t ? 'background:' + def.bg + ';font-weight:900' : 'opacity:.6'}">${def.short} ×${def.dmgMult}</span>`;
+    }).join('');
+
+    const html = `
+      <div class="card-row" style="border-color:${td.color};background:${td.bg}">
+        <div class="row-top"><b style="color:${td.color};font-size:16px">● ${td.name} ${tr.name}</b><span>${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
+        <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
+          <div>⚔️ DMG: <b>${st.dmg}</b></div>
+          <div>⚡ ASPD: <b>${st.aspd.toFixed(2)}</b></div>
+          <div>🎯 RNG: <b>${st.range.toFixed(1)}</b></div>
+          <div>💥 CRIT: <b>${Math.round(st.crit * 100)}%</b></div>
+          ${st.nbAtk > 0 ? `<div>✨ Aura: <b>+${Math.round(st.nbAtk*100)}%</b></div>` : ''}
+          ${nextTd ? `<div>Next: <b style="color:${nextTd.color}">${nextTd.short}</b></div>` : '<div><b style="color:#ff4d6d">MAX TIER</b></div>'}
+        </div>
+      </div>
+      <div class="card-row">
+        <b>Defense Kit</b>
+        <span style="color:var(--muted);font-size:12px">${spec.kitDesc}</span>
+      </div>
+      <div class="card-row">
+        <b>Rarity Merge Chain (2 matching → next)</b>
+        <div class="tier-pills">${tierBar}</div>
+      </div>
+      <div class="card-row">
+        <b>Owned Power-Ups for ${tr.name} (${pus.length})</b>
+        <div class="tier-pills">${puHtml}</div>
+      </div>
+    `;
+    openModal(tr.name, html);
+  }
+
+  function openTdChoiceModal() {
+    if (!tdRun || !tdRun.pendingChoice) return;
+    const ch = tdRun.pendingChoice;
+    const html = `<div style="color:var(--muted);font-size:13px">${ch.subtitle}</div>` +
+      ch.options.map((o, i) => `
+        <button class="choice-btn" data-tdch="${i}">
+          <b>${o.icon} ${o.name}</b>
+          <span>${o.desc}</span>
+        </button>
+      `).join('');
+    openModal(ch.title, html, { locked: true });
+    $('modalBody').querySelectorAll('[data-tdch]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.dataset.tdch, 10);
+        const res = TS.applyTdChoice(tdRun, idx);
+        SFX.levelUp();
+        closeModal(true);
+        if (res.finish) finishTdRun(true);
+        else {
+          saveTdRun();
+          renderTdUI();
+          if (unlockQueue.length) showNextUnlock();
+        }
+      };
+    });
+  }
+
+  function openRosterLoadoutModal(launchAfter) {
+    const m = getMeta();
+    const sel = new Set(m.loadout);
+    const renderBody = () => {
+      const topBar = `<div class="card-row active">
+        <div class="row-top"><b>Summon Loadout (${sel.size}/5)</b><span style="color:var(--gold)">${m.shards} 💎</span></div>
+        <span style="font-size:12px;color:var(--muted)">Pick 5 unlocked heroes to appear in your Forge Defense summon pool.</span>
+        ${launchAfter ? `<button id="rlStart" class="primary" ${sel.size !== 5 ? 'disabled' : ''}>🛡️ Start Forge Defense (${sel.size}/5)</button>` : ''}
+      </div>`;
+
+      const list = D.TROOPS.map(tr => {
+        const prog = TS.getUnlockProgress(tr.id, m);
+        const spec = TD.TD_SPECS[tr.id];
+        const inPool = sel.has(tr.id);
+        let rightBtn = '';
+        if (prog.unlocked) {
+          rightBtn = `<button data-rltog="${tr.id}" class="${inPool ? 'green' : ''}">${inPool ? '✓ In Pool' : 'Add'}</button>`;
+        } else if (prog.cost) {
+          rightBtn = `<button data-rlbuy="${tr.id}" class="gold" ${prog.canBuy ? '' : 'disabled'}>${prog.cost} 💎</button>`;
+        } else {
+          rightBtn = `<span class="tpill">${prog.pct}%</span>`;
+        }
+        return `<div class="card-row${inPool ? ' active' : ''}" style="${prog.unlocked ? '' : 'opacity:0.75'}">
+          <div class="row-top"><b>${prog.unlocked ? '' : '🔒 '}${tr.name}</b>${rightBtn}</div>
+          <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
+          <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? spec.kitDesc : 'Unlock: ' + prog.text}</div>
+        </div>`;
+      }).join('');
+
+      openModal('👥 Hero Roster & Loadout', topBar + list);
+      $('modalBody').querySelectorAll('[data-rltog]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.rltog;
+          if (sel.has(id)) { sel.delete(id); }
+          else if (sel.size < 5) { sel.add(id); }
+          else { return; }
+          if (sel.size === 5) { m.loadout = [...sel]; saveMeta(m); }
+          SFX.tap();
+          renderBody();
+        };
+      });
+      $('modalBody').querySelectorAll('[data-rlbuy]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.rlbuy;
+          const cost = TD.HERO_UNLOCKS[id].target;
+          if (m.shards >= cost && !m.unlocked.includes(id)) {
+            m.shards -= cost;
+            m.unlocked.push(id);
+            saveMeta(m);
+            SFX.merge3();
+            unlockQueue.push(id);
+            renderBody();
+          }
+        };
+      });
+      const stBtn = $('rlStart');
+      if (stBtn) stBtn.onclick = () => {
+        if (sel.size === 5) {
+          m.loadout = [...sel];
+          saveMeta(m);
+          closeModal(true);
+          startTdRun(m.loadout);
+        }
+      };
+    };
+    renderBody();
+  }
+
+  function openTdPauseModal() {
+    if (tdPhase === 'wave') tdPaused = true;
+    const augs = (tdRun && tdRun.augments.length)
+      ? tdRun.augments.map(id => { const a = TD.TD_AUGMENT_MAP[id]; return `<span class="tpill hit">${a.icon} ${a.name}</span>`; }).join('')
+      : '<span style="color:var(--muted);font-size:12px">None yet (first at Wave 4)</span>';
+    const html = `
+      <div class="card-row"><b>Active Run Augments</b><div class="tier-pills">${augs}</div></div>
+      <button id="tdPResume" class="primary">▶ Resume</button>
+      <button id="tdPSound">${SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF'}</button>
+      <button id="tdPTraits" class="blue">🛡️ Trait Guide</button>
+      <button id="tdPHow">❓ How to Play</button>
+      <button id="tdPSaveMenu">💾 Save &amp; Main Menu</button>
+      <button id="tdPAbandon" class="danger">🏳️ End Run Now</button>
+    `;
+    openModal('Paused · Forge Defense', html);
+    $('tdPResume').onclick = () => { SFX.tap(); closeModal(); };
+    $('tdPSound').onclick = () => {
+      const m = getMeta(); m.sound = !SFX.isEnabled(); SFX.setEnabled(m.sound); saveMeta(m);
+      $('tdPSound').textContent = SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF';
+    };
+    $('tdPTraits').onclick = () => { SFX.tap(); openTdTraitsModal(); };
+    $('tdPHow').onclick = () => { SFX.tap(); window.RFT_APP.openHowModal(); };
+    $('tdPSaveMenu').onclick = () => { SFX.tap(); closeModal(true); exitToMenu(); };
+    $('tdPAbandon').onclick = () => { SFX.tap(); tdPaused = false; closeModal(true); finishTdRun(false); };
+  }
+
+  function openTdTraitsModal(highlightId) {
+    const tr = tdRun ? S.computeTraits(tdRun.slots.filter(Boolean), []) : { counts: {}, active: {} };
+    const html = Object.values(D.TRAITS).map(def => {
+      const cnt = tr.counts[def.id] || 0;
+      const act = tr.active[def.id];
+      const pills = def.tiers.map(ti => `<span class="tpill${act && act.need === ti.need ? ' hit' : ''}">${ti.need}: ${ti.label}</span>`).join('');
+      return `<div class="card-row${highlightId === def.id || act ? ' active' : ''}">
+        <div class="row-top"><b>${def.icon} ${def.name}</b><span style="color:var(--cyan);font-weight:800">${cnt} distinct on board</span></div>
+        <div style="color:var(--muted);font-size:12px">${def.desc}</div>
+        <div class="tier-pills">${pills}</div>
+      </div>`;
+    }).join('');
+    openModal('Runic Traits (2 / 4 / 6)', html);
+  }
+
+  function finishTdRun(wonCampaign) {
+    tdPhase = 'summary';
+    tdRun.over = true;
+    const m = getMeta();
+    const earned = TS.calcTdShards(tdRun, m);
+    m.shards += earned;
+    m.tdRuns = (m.tdRuns || 0) + 1;
+    if (tdRun.wave > m.tdBestWave) m.tdBestWave = tdRun.wave;
+    const newly = TS.checkUnlocks(m, tdRun);
+    saveMeta(m);
+    saveTdRun();
+
+    const unlockNote = newly.length
+      ? `<div class="card-row active"><b>🎉 Unlocked: ${newly.map(id => D.TROOP_MAP[id].name).join(', ')}!</b></div>` : '';
+    const html = `
+      <div class="card-row active" style="text-align:center">
+        <b style="font-size:20px;color:${wonCampaign ? 'var(--gold)' : 'var(--cyan)'}">${wonCampaign ? '🏆 Skyforge Defended!' : '🛡️ Defense Complete'}</b>
+        <span style="font-size:15px;font-weight:800">Reached Wave ${tdRun.wave}${tdRun.endless ? ' (Endless)' : ''}</span>
+      </div>
+      ${unlockNote}
+      <div class="card-row">
+        <div class="row-top"><span>Enemies Slain</span><b>${tdRun.kills}</b></div>
+        <div class="row-top"><span>Bosses Defeated</span><b>${tdRun.bossesSlain}</b></div>
+        <div class="row-top"><span>Merges (Red Heroes)</span><b>${tdRun.merges} (${tdRun.redCount} 🔴)</b></div>
+        <div class="row-top"><span>Power-Ups Bought</span><b>${tdRun.powerUpsBought}</b></div>
+        <div class="row-top"><span>Rune Shards Earned</span><b style="color:var(--gold)">+${earned} 💎</b></div>
+      </div>
+      <button id="tdSumAgain" class="primary">🛡️ Play Again</button>
+      <button id="tdSumMenu">🏠 Main Menu</button>
+    `;
+    openModal('Forge Defense Summary', html, { locked: true });
+    $('tdSumAgain').onclick = () => { closeModal(true); startTdRun(); };
+    $('tdSumMenu').onclick = () => { closeModal(true); exitToMenu(); };
+  }
+
+  // ---- Controls & Touch Input ----
+  $('tdBtnSummon').addEventListener('click', () => {
+    if (!tdRun || tdRun.over) return;
+    const res = TS.summonHero(tdRun);
+    if (!res.ok) {
+      if (res.reason === 'full') showTdBanner('All 18 tiles full! Merge or sell a hero.', 1400);
+      return;
+    }
+    SFX.buy();
+    const td = TD.TD_TIERS[res.hero.tier];
+    showTdBanner(`Summoned ${td.short} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1100);
+    saveTdRun();
+    renderTdUI();
+  });
+
+  $('tdBtnPowerUp').addEventListener('click', () => { SFX.tap(); openPowerUpShopModal(); });
+
+  $('tdBtnOdds').addEventListener('click', () => {
+    const res = TS.upgradeSummonOdds(tdRun);
+    if (res.ok) {
+      SFX.levelUp();
+      showTdBanner(`Summon Odds Lv${res.level}: ${TD.SUMMON_ODDS[res.level].label}`, 1600);
+      saveTdRun();
+      renderTdUI();
+    }
+  });
+
+  $('tdBtnWave').addEventListener('click', () => {
+    if (!tdRun || tdRun.over) return;
+    if (tdPhase === 'wave') {
+      tdRun.autoWave = !tdRun.autoWave;
+      SFX.tap();
+      renderTdUI();
+      return;
+    }
+    startNextWave();
+  });
+
+  function startNextWave() {
+    if (!tdRun || tdRun.over || tdPhase !== 'prep') return;
+    const wData = TS.generateTdWave(tdRun.wave);
+    waveSim = new TS.TdWaveSim(tdRun, wData);
+    tdPhase = 'wave';
+    SFX.tap();
+    showTdBanner(wData.isBoss ? `👑 BOSS WAVE ${tdRun.wave}: ${wData.name}!` : `Wave ${tdRun.wave} Incoming!`, 1500);
+    renderTdUI();
+  }
+
+  $('tdBtnSpeed').addEventListener('click', () => {
+    SFX.tap();
+    tdSpeed = tdSpeed === 1 ? 2 : (tdSpeed === 2 ? 4 : 1);
+    $('tdBtnSpeed').textContent = tdSpeed + '×';
+  });
+  $('tdBtnPause').addEventListener('click', () => { SFX.tap(); openTdPauseModal(); });
+  $('tdBtnTraits').addEventListener('click', () => { SFX.tap(); openTdTraitsModal(); });
+  $('tdTraitStrip').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tdtrait]');
+    if (b) { SFX.tap(); openTdTraitsModal(b.dataset.tdtrait); }
+  });
+  $('tdBtnSelInfo').addEventListener('click', () => { if (selectedSlot >= 0) openTdHeroInfoModal(selectedSlot); });
+  $('tdBtnSelSell').addEventListener('click', () => {
+    if (selectedSlot < 0) return;
+    const val = TS.sellHero(tdRun, selectedSlot);
+    if (val > 0) { SFX.sell(); showTdBanner(`Sold +${val}⚡`, 1000); selectedSlot = -1; saveTdRun(); renderTdUI(); }
+  });
+
+  function tdCanvasPt(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function handleMergeOrMoveResult(res) {
+    if (!res.ok) return;
+    if (res.action === 'merge') {
+      if (res.newTier === 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2200); }
+      else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} Merge!`, 1200); }
+      if (tdLayout) vfx.spawnMerge(tdLayout, res.slotIdx, res.newTier);
+      checkAndCelebrateUnlocks();
+      if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
+    } else {
+      SFX.tap();
+    }
+    saveTdRun();
+    renderTdUI();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!tdRun || !tdLayout || tdPhase === 'idle' || tdPhase === 'summary') return;
+    const pt = tdCanvasPt(e);
+    const slot = TA.pixelToSlot(tdLayout, pt.x, pt.y);
+    if (slot < 0) { selectedSlot = -1; renderTdSelBar(); return; }
+    if (tdRun.slots[slot]) {
+      dragSlot = slot;
+      dragMoved = false;
+      dragStart = { x: e.clientX, y: e.clientY };
+      dragCur = pt;
+    } else if (selectedSlot >= 0) {
+      const res = TS.mergeOrMove(tdRun, selectedSlot, slot);
+      selectedSlot = -1;
+      handleMergeOrMoveResult(res);
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (dragSlot < 0 || !tdLayout) return;
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) > 8) dragMoved = true;
+    dragCur = tdCanvasPt(e);
+    hoverSlot = TA.pixelToSlot(tdLayout, dragCur.x, dragCur.y);
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (dragSlot < 0) return;
+    const from = dragSlot;
+    const moved = dragMoved;
+    dragSlot = -1;
+    hoverSlot = -1;
+
+    if (!moved) {
+      // Tap-select then tap-target merge/swap!
+      if (selectedSlot >= 0 && selectedSlot !== from) {
+        const res = TS.mergeOrMove(tdRun, selectedSlot, from);
+        selectedSlot = -1;
+        handleMergeOrMoveResult(res);
+      } else {
+        selectedSlot = (selectedSlot === from) ? -1 : from;
+        SFX.tap();
+        renderTdSelBar();
+      }
+      return;
+    }
+
+    if (tdLayout) {
+      const pt = tdCanvasPt(e);
+      const to = TA.pixelToSlot(tdLayout, pt.x, pt.y);
+      if (to >= 0 && to !== from) {
+        selectedSlot = -1;
+        handleMergeOrMoveResult(TS.mergeOrMove(tdRun, from, to));
+      }
+    }
+  });
+
+  // ---- Main Loop ----
+  let lastT = performance.now();
+  function tdLoop(ts) {
+    const dt = Math.min(0.05, (ts - lastT) / 1000);
+    lastT = ts;
+
+    if (tdBannerT > 0) {
+      tdBannerT -= dt;
+      if (tdBannerT <= 0) $('tdBanner').classList.add('hidden');
+    }
+
+    if (tdPhase === 'wave' && waveSim && !tdPaused && !tdRun.pendingChoice) {
+      for (let i = 0; i < tdSpeed; i++) {
+        if (!waveSim.done) {
+          waveSim.step(dt);
+          if (waveSim.events.length && tdLayout) {
+            vfx.ingest(waveSim.events, tdLayout);
+            waveSim.events.length = 0;
+          }
+        }
+      }
+      // Update HUD sparks/HP live during wave
+      $('tdHudHp').textContent = '❤️ ' + tdRun.hp;
+      $('tdHudSparks').textContent = '⚡ ' + tdRun.sparks;
+
+      if (waveSim.done) {
+        const res = { cleared: tdRun.hp > 0, coreHits: waveSim.coreHits, bossKilled: waveSim.bossKilled };
+        waveSim = null;
+        const out = TS.resolveTdWave(tdRun, res);
+        saveTdRun();
+        if (out.over) {
+          SFX.lose();
+          finishTdRun(false);
+        } else {
+          SFX.win();
+          showTdBanner(`Wave ${out.clearedWave} Cleared! +${out.clearBonus}⚡`, 1500);
+          tdPhase = 'prep';
+          renderTdUI();
+          checkAndCelebrateUnlocks();
+          if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
+          else if (tdRun.autoWave && !tdRun.pendingChoice && !unlockQueue.length) startNextWave();
+        }
+      }
+    }
+
+    if (tdLayout && tdRun && (tdPhase === 'prep' || tdPhase === 'wave')) {
+      const selStats = (selectedSlot >= 0 && tdRun.slots[selectedSlot]) ? TS.computeHeroStats(tdRun, selectedSlot) : null;
+      const dg = (dragSlot >= 0 && dragMoved && tdRun.slots[dragSlot])
+        ? { troopId: tdRun.slots[dragSlot].troopId, tier: tdRun.slots[dragSlot].tier, x: dragCur.x, y: dragCur.y }
+        : null;
+      TA.renderTdArena(ctx, tdLayout, {
+        run: tdRun,
+        isBoss: tdRun.wave % 10 === 0,
+        enemies: waveSim ? waveSim.enemies : [],
+        selectedSlot,
+        selStats,
+        dragSlot: (dragSlot >= 0 && dragMoved) ? dragSlot : -1,
+        hoverSlot: (dragSlot >= 0 && dragMoved) ? hoverSlot : -1,
+        dragGhost: dg
+      });
+      vfx.stepAndDraw(ctx, dt);
+    }
+
+    requestAnimationFrame(tdLoop);
+  }
+
+  window.addEventListener('resize', () => { if (tdPhase === 'prep' || tdPhase === 'wave') resizeTd(); });
+
+  window.RFT_TD_APP = {
+    getState: () => ({ tdPhase, tdSpeed, tdRun, waveSim }),
+    loadTdRun,
+    startTdRun,
+    continueTdRun,
+    startNextWave,
+    renderTdUI,
+    openPowerUpShopModal,
+    openTdHeroInfoModal,
+    openRosterLoadoutModal,
+    openTdChoiceModal,
+    openTdTraitsModal,
+    openTdPauseModal,
+    finishTdRun
+  };
+
+  requestAnimationFrame(tdLoop);
+})();

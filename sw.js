@@ -1,4 +1,4 @@
-const CACHE = 'rft-v1';
+const CACHE = 'rft-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -8,9 +8,13 @@ const ASSETS = [
   './icon-512.png',
   './js/data.js',
   './js/sim.js',
+  './js/td_data.js',
+  './js/td_sim.js',
   './js/art.js',
+  './js/td_art.js',
   './js/audio.js',
-  './js/app.js'
+  './js/app.js',
+  './js/td_app.js'
 ];
 
 self.addEventListener('install', (e) => {

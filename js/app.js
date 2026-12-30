@@ -110,16 +110,30 @@
   // ---- Menu Screen ----
   function renderMenu() {
     phase = 'menu';
+    $('app').classList.add('hidden');
+    $('tdApp').classList.add('hidden');
     elMenu.classList.remove('hidden');
-    $('mBest').textContent = meta.bestRound;
-    $('mShards').textContent = meta.shards;
-    $('mRuns').textContent = meta.runsPlayed;
+    const m = window.RFT_TD_SIM ? window.RFT_TD_SIM.ensureTdMeta(meta) : meta;
+    const unCount = D.TROOPS.filter(t => window.RFT_TD_SIM ? window.RFT_TD_SIM.isHeroUnlocked(t.id, m) : true).length;
+    $('mBest').textContent = m.tdBestWave || 0;
+    $('mShards').textContent = m.shards || 0;
+    $('mRuns').textContent = `${unCount}/${D.TROOPS.length}`;
     $('mVer').textContent = `RuneForge Tactics ${D.VERSION} · Offline Ready`;
+
+    const savedTd = (() => { try { const r = localStorage.getItem(D.STORAGE_PREFIX + 'td_run'); return r ? JSON.parse(r) : null; } catch(e){ return null; } })();
+    const btnTdC = $('btnTdContinue');
+    if (btnTdC) {
+      if (savedTd && !savedTd.over) {
+        btnTdC.style.display = 'inline-flex';
+        btnTdC.textContent = `▶ Continue Forge Defense (Wave ${savedTd.wave})`;
+      } else btnTdC.style.display = 'none';
+    }
+
     const saved = loadRun();
     const btnC = $('btnContinue');
     if (saved && !saved.over) {
       btnC.style.display = 'inline-flex';
-      btnC.textContent = `▶ Continue Run (Round ${saved.round})`;
+      btnC.textContent = `▶ Continue Arena (Round ${saved.round})`;
     } else {
       btnC.style.display = 'none';
     }
@@ -142,6 +156,8 @@
 
   function enterGame() {
     elMenu.classList.add('hidden');
+    $('tdApp').classList.add('hidden');
+    $('app').classList.remove('hidden');
     phase = 'prep';
     combat = null;
     selectedUid = null;
@@ -420,6 +436,9 @@
   $('btnContinue').addEventListener('click', continueRun);
   $('btnMeta').addEventListener('click', () => { SFX.tap(); openMetaModal(); });
   $('btnHow').addEventListener('click', () => { SFX.tap(); openHowModal(); });
+  $('btnTdNew').addEventListener('click', () => { SFX.tap(); window.RFT_TD_APP.openRosterLoadoutModal(true); });
+  $('btnTdContinue').addEventListener('click', () => { window.RFT_TD_APP.continueTdRun(); });
+  $('btnRoster').addEventListener('click', () => { SFX.tap(); window.RFT_TD_APP.openRosterLoadoutModal(false); });
 
   // ---- Drag & Tap Input (Board & Bench) ----
   function getCanvasCoords(clientX, clientY) {
@@ -697,7 +716,8 @@
       <div class="card-row"><b>💰 Economy &amp; Comebacks</b><span>Save Sparks for <b>+1 Interest per 10⚡</b> (up to +5). Win or loss streaks pay up to +3⚡, and losing a round gives a <b>free reroll</b>! Buy XP (4⚡) to raise your board size up to 10.</span></div>
       <div class="card-row"><b>👑 50-Round Campaign + Endless</b><span>Face coherent AI trait teams and a <b>Boss every 10 rounds</b> (beating a Boss heals +15 HP and drops a Relic!). Pick Runic Augments and Skyforge Drafts along the way, then push into Endless Mode past Round 50.</span></div>
     `;
-    openModal('How to Play', html);
+    const tdGuide = `<div class="card-row active"><b>🛡️ Forge Defense (Merge TD)</b><span>Summon heroes onto the 18 tiles along the path. Drag or tap <b>2 matching heroes</b> to merge: <b style="color:#67e8f9">Light Blue</b> → <b style="color:#c084fc">Purple</b> → <b style="color:#ffd447">Gold</b> → <b style="color:#ff4d6d">Red</b>! Reaching <b>Red</b> grants a <b>FREE Hero Power-Up</b>. Spend Sparks on summoning heroes OR buying stackable <b>⚡ Hero Power-Ups</b>!</span></div>`;
+    openModal('How to Play', tdGuide + html);
   }
 
   function openMetaModal() {
@@ -867,7 +887,11 @@
     openMetaModal,
     openPauseModal,
     openHowModal,
-    finishRun
+    finishRun,
+    openModal,
+    closeModal,
+    showMainMenu: renderMenu,
+    syncMeta: () => { meta = loadMeta(); if (phase === 'menu' && $('tdApp').classList.contains('hidden')) renderMenu(); }
   };
 
   window.addEventListener('resize', resizeCanvas);
