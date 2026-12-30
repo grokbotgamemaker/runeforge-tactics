@@ -1,0 +1,884 @@
+(function() {
+  'use strict';
+
+  const D = window.RFT_DATA;
+  const S = window.RFT_SIM;
+  const A = window.RFT_ART;
+  const SFX = window.RFT_AUDIO;
+
+  const KEY_META = D.STORAGE_PREFIX + 'meta';
+  const KEY_RUN  = D.STORAGE_PREFIX + 'run';
+
+  // ---- Persistent Storage ----
+  function loadMeta() {
+    try {
+      const raw = localStorage.getItem(KEY_META);
+      if (!raw) return S.defaultMeta();
+      const parsed = JSON.parse(raw);
+      return Object.assign(S.defaultMeta(), parsed, {
+        upgrades: Object.assign(S.defaultMeta().upgrades, parsed.upgrades || {})
+      });
+    } catch (e) { return S.defaultMeta(); }
+  }
+  function saveMeta() {
+    try { localStorage.setItem(KEY_META, JSON.stringify(meta)); } catch (e) {}
+  }
+  function loadRun() {
+    try {
+      const raw = localStorage.getItem(KEY_RUN);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function saveRun() {
+    try {
+      if (run && !run.over) localStorage.setItem(KEY_RUN, JSON.stringify(run));
+      else localStorage.removeItem(KEY_RUN);
+    } catch (e) {}
+  }
+
+  // ---- State ----
+  let meta = loadMeta();
+  SFX.setEnabled(meta.sound !== false);
+  let run = null;
+  let phase = 'menu'; // 'menu' | 'prep' | 'combat' | 'summary'
+  let speed = 1; // 1 | 2 | 4
+  let paused = false;
+  let combat = null;
+  let nextWave = null;
+  let selectedUid = null;
+  let modalLocked = false; // true for mandatory choices (augment/draft/victory)
+  let bannerTimer = 0;
+
+  // Drag state
+  let drag = null; // { uid, troopId, star, items, startX, startY, curX, curY, moved, fromBench }
+  let hoverHex = null;
+
+  const vfx = new A.VFX();
+  const canvas = document.getElementById('arena');
+  const ctx = canvas.getContext('2d');
+  let layout = null;
+
+  // ---- DOM Refs ----
+  const $ = id => document.getElementById(id);
+  const elMenu = $('menuScreen');
+  const elModalBg = $('modalBg');
+  const elModalTitle = $('modalTitle');
+  const elModalBody = $('modalBody');
+  const elModalClose = $('modalClose');
+
+  function showBanner(text, ms) {
+    const b = $('arenaBanner');
+    b.textContent = text;
+    b.classList.remove('hidden');
+    bannerTimer = (ms || 1800) / 1000;
+  }
+
+  function resizeCanvas() {
+    const wrap = canvas.parentElement;
+    const rect = wrap.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(200, Math.floor(rect.width));
+    const h = Math.max(200, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout = A.computeLayout(w, h);
+  }
+
+  // ---- Modal Helpers ----
+  function openModal(title, html, opts) {
+    const o = opts || {};
+    modalLocked = !!o.locked;
+    elModalTitle.textContent = title;
+    elModalBody.innerHTML = html;
+    elModalClose.style.display = modalLocked ? 'none' : 'inline-flex';
+    elModalBg.classList.remove('hidden');
+    elModalBody.scrollTop = 0;
+  }
+  function closeModal(force) {
+    if (modalLocked && !force) return;
+    elModalBg.classList.add('hidden');
+    modalLocked = false;
+    if (paused && phase === 'combat') paused = false;
+  }
+  elModalClose.addEventListener('click', () => { SFX.tap(); closeModal(); });
+  elModalBg.addEventListener('click', (e) => { if (e.target === elModalBg) closeModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !elModalBg.classList.contains('hidden')) closeModal(); });
+
+  // ---- Menu Screen ----
+  function renderMenu() {
+    phase = 'menu';
+    elMenu.classList.remove('hidden');
+    $('mBest').textContent = meta.bestRound;
+    $('mShards').textContent = meta.shards;
+    $('mRuns').textContent = meta.runsPlayed;
+    $('mVer').textContent = `RuneForge Tactics ${D.VERSION} · Offline Ready`;
+    const saved = loadRun();
+    const btnC = $('btnContinue');
+    if (saved && !saved.over) {
+      btnC.style.display = 'inline-flex';
+      btnC.textContent = `▶ Continue Run (Round ${saved.round})`;
+    } else {
+      btnC.style.display = 'none';
+    }
+  }
+
+  function startNewRun() {
+    SFX.tap();
+    run = S.createRun(meta);
+    saveRun();
+    enterGame();
+  }
+
+  function continueRun() {
+    SFX.tap();
+    const saved = loadRun();
+    if (!saved || saved.over) return startNewRun();
+    run = saved;
+    enterGame();
+  }
+
+  function enterGame() {
+    elMenu.classList.add('hidden');
+    phase = 'prep';
+    combat = null;
+    selectedUid = null;
+    nextWave = S.generateEnemyWave(run.round);
+    resizeCanvas();
+    renderUI();
+    if (run.pendingChoice) openPendingChoice();
+  }
+
+  // ---- UI Rendering ----
+  function renderUI() {
+    if (!run) return;
+    const isBoss = nextWave && nextWave.isBoss;
+    const rEl = $('hudRound');
+    rEl.textContent = (run.endless ? '♾️ ' : '') + (isBoss ? '👑 R' : 'R') + run.round;
+    rEl.className = 'hud-pill' + (isBoss ? ' boss' : '');
+    $('hudHp').textContent = '❤️ ' + run.hp;
+    const interest = Math.min(S.getInterestCap(run), Math.floor(run.sparks / 10));
+    $('hudSparks').textContent = `⚡ ${run.sparks}` + (interest > 0 ? ` (+${interest})` : '');
+    $('hudLv').textContent = `Lv${run.level} (${run.board.length}/${S.getMaxBoard(run)})`;
+    $('btnSpeed').textContent = speed + '×';
+
+    // Wave tag
+    if (nextWave) {
+      $('waveTag').textContent = (nextWave.isBoss ? '👑 ' : '') + nextWave.name;
+    }
+
+    // Trait strip
+    const tr = S.computeTraits(run.board, run.augments);
+    const strip = $('traitStrip');
+    const sortedTraits = Object.keys(D.TRAITS)
+      .filter(id => tr.counts[id] > 0)
+      .sort((a, b) => (tr.active[b] ? 10 : 0) + tr.counts[b] - ((tr.active[a] ? 10 : 0) + tr.counts[a]));
+    strip.innerHTML = sortedTraits.map(id => {
+      const def = D.TRAITS[id];
+      const cnt = tr.counts[id];
+      const act = tr.active[id];
+      const cls = act ? (act.need >= 6 ? 'tchip tier3' : (act.need >= 4 ? 'tchip tier2' : 'tchip on')) : 'tchip';
+      const nextNeed = def.thresholds.find(x => x > cnt) || 6;
+      return `<button class="${cls}" data-trait="${id}">${def.icon} ${cnt}/${act ? act.need : nextNeed}</button>`;
+    }).join('');
+
+    // Controls
+    const inCombat = phase === 'combat';
+    const xpBtn = $('btnXp');
+    if (run.level >= 10) {
+      xpBtn.textContent = 'MAX Lv';
+      xpBtn.disabled = true;
+    } else {
+      xpBtn.innerHTML = `<span>XP ${run.xp}/${D.LEVEL_XP[run.level]}</span><span style="color:var(--gold)">4⚡</span>`;
+      xpBtn.disabled = inCombat || run.sparks < 4;
+    }
+    const rollBtn = $('btnRoll');
+    rollBtn.textContent = run.freeRolls > 0 ? `Roll FREE (${run.freeRolls})` : 'Roll 2⚡';
+    rollBtn.disabled = inCombat || (run.freeRolls <= 0 && run.sparks < 2);
+    $('btnLock').textContent = run.locked ? '🔒' : '🔓';
+    $('btnLock').disabled = inCombat;
+    const fBtn = $('btnFight');
+    fBtn.textContent = inCombat ? '⚔️ FIGHTING...' : (isBoss ? '👑 FIGHT BOSS' : '⚔️ FIGHT');
+    fBtn.disabled = inCombat || run.board.length === 0;
+
+    // Bag
+    $('bagCount').textContent = run.itemBag.length;
+
+    // Bench
+    renderBench();
+    // Shop
+    renderShop();
+    // Selection bar
+    renderSelectionBar();
+  }
+
+  function renderBench() {
+    const el = $('bench');
+    el.innerHTML = '';
+    for (let i = 0; i < S.BENCH_SIZE; i++) {
+      const u = run.bench[i];
+      const slot = document.createElement('div');
+      slot.className = 'bslot' + (u && selectedUid === u.uid ? ' sel' : '');
+      slot.dataset.bench = i;
+      if (u) {
+        const c = document.createElement('canvas');
+        c.width = 68; c.height = 68;
+        A.drawMiniPortrait(c, u.troopId, u.star);
+        slot.appendChild(c);
+        if (u.star > 1) {
+          const st = document.createElement('span');
+          st.className = 'bstar';
+          st.textContent = u.star + '★';
+          slot.appendChild(st);
+        }
+      }
+      el.appendChild(slot);
+    }
+  }
+
+  function renderShop() {
+    const el = $('shop');
+    el.innerHTML = '';
+    const inCombat = phase === 'combat';
+    for (let i = 0; i < run.shop.length; i++) {
+      const sl = run.shop[i];
+      const tr = D.TROOP_MAP[sl.troopId];
+      const copies = S.countCopies(run, tr.id, 1);
+      const btn = document.createElement('button');
+      btn.className = `scard c${tr.cost}` + (sl.bought ? ' bought' : '') + (!sl.bought && copies >= 1 ? ' pair' : '');
+      btn.dataset.shop = i;
+      btn.disabled = inCombat || sl.bought || run.sparks < tr.cost;
+
+      if (!sl.bought && copies >= 1) {
+        const tag = document.createElement('span');
+        tag.className = 'spair-tag';
+        tag.textContent = copies >= 2 ? '★★!' : '1/3';
+        btn.appendChild(tag);
+      }
+
+      const c = document.createElement('canvas');
+      c.width = 76; c.height = 72;
+      A.drawMiniPortrait(c, tr.id, 1);
+      btn.appendChild(c);
+
+      const nm = document.createElement('div');
+      nm.className = 'sname';
+      nm.textContent = tr.name.split(' ')[0];
+      btn.appendChild(nm);
+
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'smeta';
+      metaDiv.innerHTML = `<span>${tr.traits.map(t => D.TRAITS[t].icon).join('')}</span><span class="scost">${tr.cost}⚡</span>`;
+      btn.appendChild(metaDiv);
+      el.appendChild(btn);
+    }
+  }
+
+  function renderSelectionBar() {
+    const bar = $('selBar');
+    if (!selectedUid || phase === 'combat') {
+      bar.classList.add('hidden');
+      return;
+    }
+    const found = S.allOwnedUnits(run).find(o => o.unit.uid === selectedUid);
+    if (!found) { selectedUid = null; bar.classList.add('hidden'); return; }
+    const u = found.unit;
+    const tr = D.TROOP_MAP[u.troopId];
+    $('selName').textContent = `${'★'.repeat(u.star)} ${tr.name} (${tr.traits.map(t => D.TRAITS[t].icon).join('')})`;
+    $('btnSelSell').textContent = `Sell +${S.sellValue(u)}⚡`;
+    const eqBtn = $('btnSelEquip');
+    if (run.itemBag.length > 0 && (u.items?.length || 0) < 3) {
+      eqBtn.style.display = 'inline-flex';
+      eqBtn.textContent = `Equip (${run.itemBag.length})`;
+    } else {
+      eqBtn.style.display = 'none';
+    }
+    bar.classList.remove('hidden');
+  }
+
+  // ---- Merge Celebration ----
+  function handleMergeEvents(merged) {
+    if (!merged || !merged.length) return;
+    for (const m of merged) {
+      const tr = D.TROOP_MAP[m.troopId];
+      if (m.star === 3) {
+        SFX.merge3();
+        showBanner(`★★★ ${tr.name} ASCENDED!`, 2400);
+      } else {
+        SFX.merge2();
+        showBanner(`★★ ${tr.name} Merged!`, 1600);
+      }
+      const found = S.allOwnedUnits(run).find(o => o.unit.uid === m.uid);
+      if (found && found.loc === 'board' && layout) {
+        const pt = A.hexCenter(layout, found.unit.c, found.unit.r);
+        vfx.spawnMergeBurst(pt.x, pt.y, m.star);
+      } else if (layout) {
+        vfx.spawnMergeBurst(layout.width / 2, layout.height * 0.78, m.star);
+      }
+    }
+  }
+
+  // ---- Shop / Controls Events ----
+  $('shop').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-shop]');
+    if (!btn || phase !== 'prep') return;
+    const idx = parseInt(btn.dataset.shop, 10);
+    const res = S.buyShopSlot(run, idx);
+    if (!res.ok) {
+      if (res.reason === 'full') showBanner('Bench & board full! Sell a unit.', 1400);
+      return;
+    }
+    SFX.buy();
+    handleMergeEvents(res.merged);
+    saveRun();
+    renderUI();
+  });
+
+  $('btnRoll').addEventListener('click', () => {
+    if (phase !== 'prep') return;
+    if (S.rollShop(run, false)) {
+      SFX.roll();
+      saveRun();
+      renderUI();
+    }
+  });
+
+  $('btnXp').addEventListener('click', () => {
+    if (phase !== 'prep') return;
+    const prevLv = run.level;
+    if (S.buyXp(run)) {
+      if (run.level > prevLv) { SFX.levelUp(); showBanner(`Level ${run.level}! Board Size ${S.getMaxBoard(run)}`, 1600); }
+      else SFX.tap();
+      saveRun();
+      renderUI();
+    }
+  });
+
+  $('btnLock').addEventListener('click', () => {
+    if (phase !== 'prep') return;
+    run.locked = !run.locked;
+    SFX.tap();
+    saveRun();
+    renderUI();
+  });
+
+  $('btnSpeed').addEventListener('click', () => {
+    SFX.tap();
+    speed = speed === 1 ? 2 : (speed === 2 ? 4 : 1);
+    $('btnSpeed').textContent = speed + '×';
+  });
+
+  $('btnFight').addEventListener('click', () => {
+    if (phase !== 'prep' || run.board.length === 0) return;
+    SFX.tap();
+    selectedUid = null;
+    phase = 'combat';
+    combat = new S.CombatSim(run, nextWave);
+    showBanner(nextWave.isBoss ? `👑 BOSS: ${nextWave.name}!` : `Round ${run.round} · ${nextWave.name}`, 1500);
+    renderUI();
+  });
+
+  $('btnSelSell').addEventListener('click', () => {
+    if (!selectedUid || phase !== 'prep') return;
+    const val = S.sellUnit(run, selectedUid);
+    if (val > 0) {
+      SFX.sell();
+      showBanner(`Sold for +${val}⚡`, 1000);
+      selectedUid = null;
+      saveRun();
+      renderUI();
+    }
+  });
+
+  $('btnSelInfo').addEventListener('click', () => {
+    if (!selectedUid) return;
+    const found = S.allOwnedUnits(run).find(o => o.unit.uid === selectedUid);
+    if (found) openTroopModal(found.unit);
+  });
+
+  $('btnSelEquip').addEventListener('click', () => {
+    if (!selectedUid || !run.itemBag.length) return;
+    openItemBagModal(selectedUid);
+  });
+
+  $('btnBag').addEventListener('click', () => {
+    SFX.tap();
+    openItemBagModal(selectedUid);
+  });
+
+  $('btnTraits').addEventListener('click', () => { SFX.tap(); openTraitsModal(); });
+  $('traitStrip').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-trait]');
+    if (b) { SFX.tap(); openTraitsModal(b.dataset.trait); }
+  });
+  $('btnPause').addEventListener('click', () => { SFX.tap(); openPauseModal(); });
+
+  // Menu buttons
+  $('btnNewRun').addEventListener('click', startNewRun);
+  $('btnContinue').addEventListener('click', continueRun);
+  $('btnMeta').addEventListener('click', () => { SFX.tap(); openMetaModal(); });
+  $('btnHow').addEventListener('click', () => { SFX.tap(); openHowModal(); });
+
+  // ---- Drag & Tap Input (Board & Bench) ----
+  function getCanvasCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  function startPointer(uid, fromBench, e) {
+    if (phase !== 'prep') return;
+    const found = S.allOwnedUnits(run).find(o => o.unit.uid === uid);
+    if (!found) return;
+    const pt = getCanvasCoords(e.clientX, e.clientY);
+    drag = {
+      uid,
+      troopId: found.unit.troopId,
+      star: found.unit.star,
+      items: found.unit.items || [],
+      startX: e.clientX, startY: e.clientY,
+      curX: pt.x, curY: pt.y,
+      moved: false,
+      fromBench
+    };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (phase !== 'prep' || !layout) return;
+    const pt = getCanvasCoords(e.clientX, e.clientY);
+    const hex = A.pixelToHex(layout, pt.x, pt.y);
+    if (!hex) { selectedUid = null; renderSelectionBar(); return; }
+    const u = run.board.find(x => x.c === hex.c && x.r === hex.r);
+    if (u) {
+      startPointer(u.uid, false, e);
+    } else if (selectedUid && hex.r >= 4) {
+      // Tap-to-place selected unit onto empty/player hex
+      if (S.moveUnitToBoard(run, selectedUid, hex.c, hex.r)) {
+        SFX.tap();
+        selectedUid = null;
+        saveRun();
+        renderUI();
+      } else {
+        showBanner(`Board full (${S.getMaxBoard(run)} max). Buy XP!`, 1400);
+      }
+    } else {
+      // Tap on enemy unit to inspect!
+      const eu = nextWave && nextWave.units.find(x => x.c === hex.c && x.r === hex.r);
+      if (eu) openTroopModal(eu, true);
+      else { selectedUid = null; renderSelectionBar(); }
+    }
+  });
+
+  $('bench').addEventListener('pointerdown', (e) => {
+    if (phase !== 'prep') return;
+    const slot = e.target.closest('[data-bench]');
+    if (!slot) return;
+    const idx = parseInt(slot.dataset.bench, 10);
+    const u = run.bench[idx];
+    if (u) {
+      startPointer(u.uid, true, e);
+    } else if (selectedUid) {
+      if (S.moveUnitToBench(run, selectedUid, idx)) {
+        SFX.tap();
+        selectedUid = null;
+        saveRun();
+        renderUI();
+      }
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!drag || !layout) return;
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 8) drag.moved = true;
+    const pt = getCanvasCoords(e.clientX, e.clientY);
+    drag.curX = pt.x; drag.curY = pt.y;
+    hoverHex = A.pixelToHex(layout, pt.x, pt.y);
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    hoverHex = null;
+
+    if (!d.moved) {
+      // Pure tap: toggle select (or swap if another unit was selected!)
+      if (selectedUid && selectedUid !== d.uid) {
+        const target = S.allOwnedUnits(run).find(o => o.unit.uid === d.uid);
+        if (target && target.loc === 'board') {
+          if (S.moveUnitToBoard(run, selectedUid, target.unit.c, target.unit.r)) {
+            SFX.tap(); selectedUid = null; saveRun(); renderUI(); return;
+          }
+        } else if (target && target.loc === 'bench') {
+          if (S.moveUnitToBench(run, selectedUid, target.idx)) {
+            SFX.tap(); selectedUid = null; saveRun(); renderUI(); return;
+          }
+        }
+      }
+      selectedUid = (selectedUid === d.uid) ? null : d.uid;
+      SFX.tap();
+      renderUI();
+      return;
+    }
+
+    // Drag drop: check bench slot first, then canvas hex
+    const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+    const bSlot = elUnder && elUnder.closest('[data-bench]');
+    if (bSlot) {
+      const idx = parseInt(bSlot.dataset.bench, 10);
+      if (S.moveUnitToBench(run, d.uid, idx)) {
+        SFX.tap(); selectedUid = null; saveRun(); renderUI();
+      }
+      return;
+    }
+    if (layout) {
+      const pt = getCanvasCoords(e.clientX, e.clientY);
+      const hex = A.pixelToHex(layout, pt.x, pt.y);
+      if (hex && hex.r >= 4) {
+        if (S.moveUnitToBoard(run, d.uid, hex.c, hex.r)) {
+          SFX.tap(); selectedUid = null; saveRun(); renderUI();
+        } else {
+          showBanner(`Board full (${S.getMaxBoard(run)} max). Level up!`, 1400);
+        }
+      }
+    }
+  });
+
+  // ---- Modals ----
+  function openTraitsModal(highlightId) {
+    const tr = run ? S.computeTraits(run.board, run.augments) : { counts: {}, active: {} };
+    const html = Object.values(D.TRAITS).map(def => {
+      const cnt = tr.counts[def.id] || 0;
+      const act = tr.active[def.id];
+      const troops = D.TROOPS.filter(t => t.traits.includes(def.id)).map(t => `${t.name} (${t.cost}⚡)`).join(' · ');
+      const pills = def.tiers.map(ti =>
+        `<span class="tpill${act && act.need === ti.need ? ' hit' : ''}">${ti.need}: ${ti.label}</span>`
+      ).join('');
+      return `<div class="card-row${highlightId === def.id || act ? ' active' : ''}">
+        <div class="row-top"><b>${def.icon} ${def.name}</b><span style="color:var(--cyan);font-weight:800">${cnt} on board</span></div>
+        <div style="color:var(--muted);font-size:12px">${def.desc}</div>
+        <div class="tier-pills">${pills}</div>
+        <div style="color:var(--muted);font-size:12px;opacity:.85">Troops: ${troops}</div>
+      </div>`;
+    }).join('');
+    openModal('Runic Traits (2 / 4 / 6)', html);
+  }
+
+  function openTroopModal(unit, isEnemy) {
+    const tr = D.TROOP_MAP[unit.troopId];
+    const sm = D.STAR_MULT[unit.star] || D.STAR_MULT[1];
+    const itemsHtml = (unit.items && unit.items.length)
+      ? unit.items.map(id => { const it = D.ITEM_MAP[id]; return `<span class="tpill hit">${it.icon} ${it.name}</span>`; }).join('')
+      : '<span style="color:var(--muted);font-size:12px">No relics equipped</span>';
+    const html = `
+      <div class="card-row active">
+        <div class="row-top"><b>${unit.isBoss ? '👑 ' + unit.bossName : tr.name} (${'★'.repeat(unit.star)})</b><span>${tr.cost}⚡ · ${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
+        <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join('  ·  ')}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
+          <div>❤️ HP: <b>${Math.round(tr.hp * sm.hp)}</b></div>
+          <div>⚔️ ATK: <b>${Math.round(tr.atk * sm.atk)}</b></div>
+          <div>🛡️ ARM: <b>${tr.armor}</b></div>
+          <div>⚡ ASPD: <b>${tr.aspd.toFixed(2)}</b></div>
+          <div>🎯 RNG: <b>${tr.range}</b></div>
+          <div>🔮 MANA: <b>${tr.manaMax}</b></div>
+        </div>
+      </div>
+      <div class="card-row">
+        <b>Ability: ${tr.abName}</b>
+        <div style="color:var(--muted);font-size:12px">${tr.abDesc}</div>
+        <div style="color:var(--gold);font-size:12px">Star power: 1★ ×1.0 → 2★ ×1.75 → 3★ ×3.1</div>
+      </div>
+      ${!isEnemy ? `<div class="card-row"><b>Equipped Relics (${(unit.items||[]).length}/3)</b><div class="tier-pills">${itemsHtml}</div></div>` : ''}
+    `;
+    openModal(unit.isBoss ? unit.bossName : tr.name, html);
+  }
+
+  function openItemBagModal(targetUid) {
+    if (!run.itemBag.length) {
+      openModal('Relic Bag (0)', '<p style="color:var(--muted)">No relics in bag yet. Defeat Bosses (every 10 rounds), clear milestone rounds (8, 18, 28...), or pick Skyforge Draft bundles to earn relics!</p>');
+      return;
+    }
+    const target = targetUid ? S.allOwnedUnits(run).find(o => o.unit.uid === targetUid) : null;
+    const html = `<div style="color:var(--muted);font-size:12px">${target ? 'Tap a relic to equip onto <b>' + D.TROOP_MAP[target.unit.troopId].name + '</b>:' : 'Select a troop on your board/bench first, then equip relics onto it!'}</div>` +
+      run.itemBag.map((id, idx) => {
+        const it = D.ITEM_MAP[id];
+        return `<button class="choice-btn" data-eqidx="${idx}" ${target ? '' : 'disabled'}>
+          <b>${it.icon} ${it.name}</b>
+          <span>${it.desc}</span>
+        </button>`;
+      }).join('');
+    openModal(`Relic Bag (${run.itemBag.length})`, html);
+    elModalBody.querySelectorAll('[data-eqidx]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.eqidx, 10);
+        if (target && S.equipItem(run, idx, target.unit.uid)) {
+          SFX.buy();
+          saveRun();
+          closeModal();
+          showBanner('Relic Equipped!', 1200);
+          renderUI();
+        }
+      });
+    });
+  }
+
+  function openPendingChoice() {
+    if (!run || !run.pendingChoice) return;
+    const ch = run.pendingChoice;
+    const html = `<div style="color:var(--muted);font-size:13px">${ch.subtitle}</div>` +
+      ch.options.map((o, i) => `
+        <button class="choice-btn" data-ch="${i}">
+          <b>${o.icon} ${o.name}</b>
+          <span>${o.desc}</span>
+        </button>
+      `).join('');
+    openModal(ch.title, html, { locked: true });
+    elModalBody.querySelectorAll('[data-ch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.ch, 10);
+        const res = S.applyChoice(run, idx);
+        SFX.levelUp();
+        closeModal(true);
+        if (res.merged && res.merged.length) handleMergeEvents(res.merged);
+        if (res.finish) {
+          finishRun(true);
+        } else {
+          saveRun();
+          renderUI();
+        }
+      });
+    });
+  }
+
+  function openPauseModal() {
+    if (phase === 'combat') paused = true;
+    const augs = (run && run.augments.length)
+      ? run.augments.map(id => { const a = D.AUGMENT_MAP[id]; return `<span class="tpill hit">${a.icon} ${a.name}</span>`; }).join('')
+      : '<span style="color:var(--muted);font-size:12px">None yet (first at Round 3)</span>';
+    const html = `
+      <div class="card-row"><b>Active Augments</b><div class="tier-pills">${augs}</div></div>
+      <button id="pResume" class="primary">▶ Resume</button>
+      <button id="pSound">${SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF'}</button>
+      <button id="pTraits" class="blue">🛡️ Trait Guide</button>
+      <button id="pHow">❓ How to Play</button>
+      <button id="pSaveMenu">💾 Save &amp; Main Menu</button>
+      <button id="pAbandon" class="danger">🏳️ End Run Now</button>
+    `;
+    openModal('Paused', html);
+    $('pResume').onclick = () => { SFX.tap(); closeModal(); };
+    $('pSound').onclick = () => {
+      meta.sound = !SFX.isEnabled();
+      SFX.setEnabled(meta.sound);
+      saveMeta();
+      $('pSound').textContent = SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF';
+    };
+    $('pTraits').onclick = () => { SFX.tap(); openTraitsModal(); };
+    $('pHow').onclick = () => { SFX.tap(); openHowModal(); };
+    $('pSaveMenu').onclick = () => {
+      SFX.tap();
+      paused = false;
+      saveRun();
+      closeModal(true);
+      renderMenu();
+    };
+    $('pAbandon').onclick = () => {
+      SFX.tap();
+      paused = false;
+      closeModal(true);
+      finishRun(false);
+    };
+  }
+
+  function openHowModal() {
+    const html = `
+      <div class="card-row"><b>⚔️ Merge &amp; Deploy</b><span>Buy troops with <b>Sparks (⚡)</b>. Drag or tap to place them on your bottom 4 hex rows. Collect <b>3 copies</b> to merge into a <b>2★</b>, and 3 two-stars into a <b>3★</b> powerhouse!</span></div>
+      <div class="card-row"><b>🛡️ Build Traits (2 / 4 / 6)</b><span>Every troop has 2 of 7 traits (Ironclad, Ember, Frost, Storm, Shadow, Aether, Verdant). Unique troops on your board unlock big 2/4/6 bonuses.</span></div>
+      <div class="card-row"><b>💰 Economy &amp; Comebacks</b><span>Save Sparks for <b>+1 Interest per 10⚡</b> (up to +5). Win or loss streaks pay up to +3⚡, and losing a round gives a <b>free reroll</b>! Buy XP (4⚡) to raise your board size up to 10.</span></div>
+      <div class="card-row"><b>👑 50-Round Campaign + Endless</b><span>Face coherent AI trait teams and a <b>Boss every 10 rounds</b> (beating a Boss heals +15 HP and drops a Relic!). Pick Runic Augments and Skyforge Drafts along the way, then push into Endless Mode past Round 50.</span></div>
+    `;
+    openModal('How to Play', html);
+  }
+
+  function openMetaModal() {
+    const upHtml = D.META_UPGRADES.map(u => {
+      const lv = meta.upgrades[u.id] || 0;
+      const cost = u.baseCost + lv * u.step;
+      const maxed = lv >= u.maxLv;
+      return `<div class="card-row">
+        <div class="row-top"><b>${u.icon} ${u.name} (Lv ${lv}/${u.maxLv})</b>
+        <button data-mup="${u.id}" class="${maxed ? '' : 'gold'}" ${maxed || meta.shards < cost ? 'disabled' : ''}>${maxed ? 'MAX' : cost + ' 💎'}</button></div>
+        <span style="color:var(--muted);font-size:12px">${u.desc}</span>
+      </div>`;
+    }).join('');
+
+    const unlockables = D.TROOPS.filter(t => t.unlockCost);
+    const unHtml = unlockables.map(t => {
+      const owned = meta.unlocked.includes(t.id);
+      return `<div class="card-row">
+        <div class="row-top"><b>${t.name} (${t.cost}⚡)</b>
+        <button data-mun="${t.id}" class="${owned ? 'green' : 'blue'}" ${owned || meta.shards < t.unlockCost ? 'disabled' : ''}>${owned ? 'Unlocked' : t.unlockCost + ' 💎'}</button></div>
+        <span style="color:var(--muted);font-size:12px">${t.traits.map(x => D.TRAITS[x].icon + ' ' + D.TRAITS[x].name).join(' + ')} · ${t.abName}</span>
+      </div>`;
+    }).join('');
+
+    openModal(`Meta Forge · ${meta.shards} 💎`, `<div style="font-size:12px;color:var(--cyan)">Permanent account upgrades &amp; Ascended troops:</div>${upHtml}<b style="margin-top:4px;color:var(--gold)">Ascended Roster</b>${unHtml}`);
+
+    elModalBody.querySelectorAll('[data-mup]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.mup;
+        const u = D.META_UPGRADES.find(x => x.id === id);
+        const lv = meta.upgrades[id] || 0;
+        const cost = u.baseCost + lv * u.step;
+        if (lv < u.maxLv && meta.shards >= cost) {
+          meta.shards -= cost;
+          meta.upgrades[id] = lv + 1;
+          SFX.levelUp();
+          saveMeta();
+          renderMenu();
+          openMetaModal();
+        }
+      });
+    });
+    elModalBody.querySelectorAll('[data-mun]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.mun;
+        const t = D.TROOP_MAP[id];
+        if (!meta.unlocked.includes(id) && meta.shards >= t.unlockCost) {
+          meta.shards -= t.unlockCost;
+          meta.unlocked.push(id);
+          SFX.merge3();
+          saveMeta();
+          renderMenu();
+          openMetaModal();
+        }
+      });
+    });
+  }
+
+  function finishRun(wonCampaign) {
+    phase = 'summary';
+    run.over = true;
+    const earned = S.calcRunShards(run, meta);
+    meta.shards += earned;
+    meta.runsPlayed++;
+    if (run.round > meta.bestRound) meta.bestRound = run.round;
+    meta.bossesSlain += run.bossesSlain;
+    meta.totalMerges += run.merges;
+    meta.totalThreeStars += run.threeStars;
+    saveMeta();
+    saveRun();
+
+    const html = `
+      <div class="card-row active" style="text-align:center">
+        <b style="font-size:20px;color:${wonCampaign ? 'var(--gold)' : 'var(--cyan)'}">${wonCampaign ? '🏆 Campaign Conquered!' : '⚔️ Run Complete'}</b>
+        <span style="font-size:15px;font-weight:800">Reached Round ${run.round}${run.endless ? ' (Endless)' : ''}</span>
+      </div>
+      <div class="card-row">
+        <div class="row-top"><span>Wins / Losses</span><b>${run.wins}W - ${run.losses}L</b></div>
+        <div class="row-top"><span>Bosses Defeated</span><b>${run.bossesSlain}</b></div>
+        <div class="row-top"><span>Merges (3★ Ascended)</span><b>${run.merges} (${run.threeStars} ★★★)</b></div>
+        <div class="row-top"><span>Rune Shards Earned</span><b style="color:var(--gold)">+${earned} 💎</b></div>
+      </div>
+      <button id="sumAgain" class="primary">⚔️ Play Again</button>
+      <button id="sumMenu">🏠 Main Menu</button>
+    `;
+    openModal('Run Summary', html, { locked: true });
+    $('sumAgain').onclick = () => { closeModal(true); startNewRun(); };
+    $('sumMenu').onclick = () => { closeModal(true); renderMenu(); };
+  }
+
+  // ---- Main Animation & Combat Loop ----
+  let lastTs = performance.now();
+  function loop(ts) {
+    const rawDt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+
+    if (bannerTimer > 0) {
+      bannerTimer -= rawDt;
+      if (bannerTimer <= 0) $('arenaBanner').classList.add('hidden');
+    }
+
+    if (phase === 'combat' && combat && !paused) {
+      const steps = speed;
+      const stepDt = rawDt;
+      for (let i = 0; i < steps; i++) {
+        if (!combat.done) {
+          combat.step(stepDt);
+          if (combat.events.length && layout) {
+            vfx.ingest(combat.events, layout);
+            combat.events.length = 0;
+          }
+        }
+      }
+      if (combat.done) {
+        const res = combat.getResult();
+        const log = S.resolveRound(run, res);
+        combat = null;
+        if (res.winner === 'player') {
+          SFX.win();
+          showBanner(`VICTORY! +${log.income.total}⚡${log.droppedItem ? ' + Relic!' : ''}`, 1800);
+        } else {
+          SFX.lose();
+          showBanner(`DEFEAT (${log.hpDelta} HP) · +${log.income.total}⚡ + Free Roll`, 2000);
+        }
+        saveRun();
+        if (run.over) {
+          finishRun(false);
+        } else {
+          phase = 'prep';
+          nextWave = S.generateEnemyWave(run.round);
+          renderUI();
+          if (run.pendingChoice) openPendingChoice();
+        }
+      }
+    }
+
+    if (layout && run && phase !== 'menu') {
+      const units = phase === 'combat' && combat
+        ? combat.units
+        : [
+            ...run.board.map(u => Object.assign({}, u, { team: 'player', alive: true })),
+            ...(nextWave ? nextWave.units.map(u => Object.assign({}, u, { team: 'enemy', alive: true })) : [])
+          ];
+      A.renderArena(ctx, layout, {
+        units,
+        inCombat: phase === 'combat',
+        isBoss: nextWave && nextWave.isBoss,
+        selectedUid,
+        showDrops: phase === 'prep' && (!!drag || !!selectedUid),
+        hoverHex: drag && drag.moved ? hoverHex : null,
+        draggingUid: drag && drag.moved ? drag.uid : null,
+        dragGhost: drag && drag.moved ? { troopId: drag.troopId, star: drag.star, items: drag.items, x: drag.curX, y: drag.curY } : null
+      });
+      vfx.stepAndDraw(ctx, rawDt);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  // Expose lightweight hooks for automated testing
+  window.RFT_APP = {
+    getState: () => ({ phase, speed, run, meta, combat, nextWave }),
+    startNewRun,
+    continueRun,
+    renderUI,
+    openTraitsModal,
+    openMetaModal,
+    openPauseModal,
+    openHowModal,
+    finishRun
+  };
+
+  window.addEventListener('resize', resizeCanvas);
+
+  // Register offline Service Worker
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  renderMenu();
+  requestAnimationFrame(loop);
+})();

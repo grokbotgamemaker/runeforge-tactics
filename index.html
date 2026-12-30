@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1020">
+<title>RuneForge Tactics</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #131c33;
+    --panel2: #1a2747;
+    --border: rgba(125, 175, 255, 0.24);
+    --text: #eef4ff;
+    --muted: #a6badb;
+    --gold: #ffd447;
+    --cyan: #67e8f9;
+    --green: #4ade80;
+    --red: #f87171;
+    --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; overscroll-behavior: none;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    touch-action: manipulation;
+    -webkit-user-select: none; user-select: none;
+  }
+  button {
+    font-family: inherit; color: var(--text); cursor: pointer;
+    border: 1.5px solid var(--border); background: var(--panel2);
+    border-radius: 12px; min-height: 44px; min-width: 44px;
+    font-size: 13px; font-weight: 700; padding: 6px 10px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    transition: transform 0.08s ease, background 0.12s ease;
+  }
+  button:active { transform: scale(0.96); }
+  button:disabled { opacity: 0.45; pointer-events: none; }
+  button.primary {
+    background: linear-gradient(180deg, #f97316, #ea580c);
+    border-color: #fdba74; color: #fff; font-weight: 900;
+  }
+  button.blue {
+    background: linear-gradient(180deg, #3b82f6, #1d4ed8);
+    border-color: #93c5fd; color: #fff;
+  }
+  button.green {
+    background: linear-gradient(180deg, #22c55e, #15803d);
+    border-color: #86efac; color: #fff;
+  }
+  button.danger {
+    background: linear-gradient(180deg, #991b1b, #7f1d1d);
+    border-color: #fca5a5; color: #fff;
+  }
+  button.gold {
+    background: linear-gradient(180deg, #eab308, #b45309);
+    border-color: #fef08a; color: #0b1020; font-weight: 900;
+  }
+
+  /* App shell */
+  #app {
+    display: flex; flex-direction: column; width: 100%; height: 100%;
+    max-width: 460px; margin: 0 auto;
+    padding: env(safe-area-inset-top, 0px) 6px env(safe-area-inset-bottom, 4px) 6px;
+    gap: 4px; position: relative;
+  }
+
+  /* Main Menu Overlay */
+  #menuScreen {
+    position: fixed; inset: 0; z-index: 50;
+    background: radial-gradient(circle at 50% 18%, #1d2f5e 0%, #0b1020 68%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px 16px;
+  }
+  #menuScreen.hidden { display: none; }
+  .menu-card {
+    width: 100%; max-width: 370px;
+    background: rgba(18, 28, 52, 0.94);
+    border: 1.5px solid rgba(125, 195, 255, 0.32);
+    border-radius: 22px; padding: 20px 16px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.65);
+    display: flex; flex-direction: column; gap: 10px; text-align: center;
+  }
+  .menu-logo { font-size: 30px; font-weight: 900; letter-spacing: 0.04em; color: var(--gold); margin: 0; line-height: 1.1; }
+  .menu-sub { font-size: 13px; color: var(--muted); margin: 0 0 6px; }
+  .menu-stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    background: rgba(11, 16, 32, 0.7); border-radius: 14px; padding: 10px 6px;
+    border: 1px solid var(--border);
+  }
+  .menu-stat b { display: block; font-size: 16px; color: var(--cyan); }
+  .menu-stat span { font-size: 12px; color: var(--muted); }
+  .menu-btn { width: 100%; min-height: 48px; font-size: 16px; }
+  .menu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .menu-ver { font-size: 12px; color: var(--muted); opacity: 0.75; margin-top: 2px; }
+
+  /* Top HUD */
+  .hud {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    min-height: 44px; flex-shrink: 0;
+  }
+  .hud-pill {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px 7px; font-size: 12px; font-weight: 800;
+    display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+    min-height: 36px;
+  }
+  .hud-pill.boss { border-color: var(--gold); color: var(--gold); background: rgba(120, 53, 15, 0.35); }
+  .hud-pill.hp { color: #fca5a5; }
+  .hud-pill.sparks { color: var(--gold); }
+  .hud-pill.lv { color: var(--cyan); }
+  .hud-btn { min-height: 44px; min-width: 44px; padding: 4px 8px; font-size: 13px; }
+
+  /* Trait & Wave Strip */
+  .strip {
+    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+    min-height: 44px;
+  }
+  .trait-scroll {
+    flex: 1 1 0; display: flex; gap: 4px; overflow-x: auto;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 0;
+  }
+  .trait-scroll::-webkit-scrollbar { display: none; }
+  .tchip {
+    flex: 0 0 auto; min-height: 44px; padding: 4px 8px; border-radius: 10px;
+    font-size: 12px; font-weight: 800; background: var(--panel);
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  .tchip.on { background: rgba(59, 130, 246, 0.25); border-color: var(--cyan); color: #fff; }
+  .tchip.tier2 { background: rgba(234, 179, 8, 0.25); border-color: var(--gold); color: #fef08a; }
+  .tchip.tier3 { background: rgba(192, 132, 252, 0.3); border-color: #e879f9; color: #fff; }
+  .wave-tag {
+    flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px 8px; min-height: 44px;
+    display: inline-flex; align-items: center; max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* Arena Canvas */
+  .arena-wrap {
+    flex: 1 1 0; min-height: 220px; position: relative;
+    border-radius: 14px; overflow: hidden;
+    border: 1.5px solid var(--border); background: #0f172a;
+  }
+  #arena {
+    width: 100%; height: 100%; display: block; touch-action: none;
+  }
+  .banner {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    background: rgba(11, 16, 32, 0.90); border: 1.5px solid var(--gold);
+    border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 900;
+    color: var(--gold); pointer-events: none; white-space: nowrap;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.6); z-index: 5;
+  }
+  .banner.hidden { display: none; }
+  .sel-bar {
+    position: absolute; bottom: 6px; left: 6px; right: 6px;
+    background: rgba(15, 23, 42, 0.94); border: 1.5px solid var(--cyan);
+    border-radius: 12px; padding: 5px 8px; display: flex; align-items: center;
+    justify-content: space-between; gap: 6px; z-index: 6;
+  }
+  .sel-bar.hidden { display: none; }
+  .sel-name { font-size: 12px; font-weight: 800; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sel-acts { display: flex; gap: 4px; }
+  .sel-acts button { min-height: 44px; padding: 4px 8px; font-size: 12px; }
+
+  /* Bench + Items */
+  .bench-row {
+    display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+  }
+  .bench {
+    flex: 1 1 0; display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px;
+  }
+  .bslot {
+    min-height: 48px; border-radius: 9px; background: var(--panel);
+    border: 1.5px solid var(--border); position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 1px; touch-action: none; overflow: hidden;
+  }
+  .bslot.sel { border-color: var(--gold); background: rgba(255, 212, 71, 0.16); }
+  .bslot canvas { width: 34px; height: 34px; pointer-events: none; }
+  .bslot .bstar { position: absolute; top: 1px; right: 2px; font-size: 12px; font-weight: 900; color: var(--gold); line-height: 1; }
+  .bag-btn {
+    flex: 0 0 auto; min-width: 44px; min-height: 48px; padding: 4px 6px;
+    font-size: 12px; flex-direction: column; gap: 0;
+  }
+
+  /* Controls Row */
+  .ctrl-row {
+    display: grid; grid-template-columns: 1fr 1fr auto 1.35fr; gap: 5px; flex-shrink: 0;
+  }
+  .ctrl-row button { min-height: 46px; font-size: 13px; padding: 4px 6px; }
+
+  /* Shop Row */
+  .shop {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; flex-shrink: 0;
+  }
+  .scard {
+    min-height: 92px; padding: 4px 2px; border-radius: 11px;
+    background: var(--panel); border: 1.5px solid var(--border);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    position: relative; overflow: hidden;
+  }
+  .scard.c2 { border-color: rgba(74, 222, 128, 0.55); }
+  .scard.c3 { border-color: rgba(96, 165, 250, 0.65); }
+  .scard.c4 { border-color: rgba(192, 132, 252, 0.75); }
+  .scard.c5 { border-color: rgba(251, 191, 36, 0.90); background: rgba(120, 53, 15, 0.25); }
+  .scard.pair { box-shadow: inset 0 0 0 2px var(--gold); }
+  .scard.bought { opacity: 0.22; pointer-events: none; }
+  .scard canvas { width: 38px; height: 36px; pointer-events: none; }
+  .sname {
+    font-size: 12px; font-weight: 800; line-height: 1.05; text-align: center;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 0 2px;
+  }
+  .smeta {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; padding: 0 2px; font-size: 12px; font-weight: 800; letter-spacing: -0.02em;
+  }
+  .scost { color: var(--gold); }
+  .spair-tag {
+    position: absolute; top: 2px; left: 2px; background: var(--gold); color: #0b1020;
+    font-size: 12px; font-weight: 900; border-radius: 5px; padding: 0 3px; line-height: 1.15;
+  }
+
+  /* Modals — compact, closable via Esc, backdrop tap, pinned X, touch scroll inside */
+  .modal-bg {
+    position: fixed; inset: 0; z-index: 80;
+    background: rgba(5, 8, 18, 0.78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 14px;
+  }
+  .modal-bg.hidden { display: none; }
+  .modal {
+    width: 100%; max-width: 370px; max-height: 84vh;
+    background: var(--panel); border: 1.5px solid rgba(125, 195, 255, 0.38);
+    border-radius: 18px; display: flex; flex-direction: column;
+    overflow: hidden; box-shadow: 0 18px 44px rgba(0,0,0,0.72);
+  }
+  .modal-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    background: rgba(11, 16, 32, 0.5); flex-shrink: 0;
+  }
+  .modal-hd h2 { margin: 0; font-size: 17px; font-weight: 900; color: var(--gold); }
+  .modal-close { min-width: 44px; min-height: 44px; font-size: 18px; padding: 0; border-radius: 10px; }
+  .modal-body {
+    padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.4;
+  }
+  .card-row {
+    background: rgba(11, 16, 32, 0.65); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .card-row.active { border-color: var(--gold); background: rgba(234, 179, 8, 0.12); }
+  .row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .choice-btn {
+    width: 100%; text-align: left; justify-content: flex-start;
+    flex-direction: column; align-items: flex-start; padding: 10px 12px; gap: 3px;
+    min-height: 64px; background: rgba(26, 39, 71, 0.92);
+  }
+  .choice-btn b { font-size: 15px; color: var(--gold); }
+  .choice-btn span { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .tier-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+  .tpill {
+    font-size: 12px; padding: 2px 7px; border-radius: 8px;
+    background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid transparent;
+  }
+  .tpill.hit { background: rgba(255, 212, 71, 0.2); color: #fef08a; border-color: var(--gold); font-weight: 800; }
+</style>
+</head>
+<body>
+
+<div id="menuScreen">
+  <div class="menu-card">
+    <h1 class="menu-logo">⚒️ RUNEFORGE<br>TACTICS</h1>
+    <p class="menu-sub">Long-Run Skyforge Merge Auto-Battler</p>
+    <div class="menu-stats">
+      <div class="menu-stat"><b id="mBest">0</b><span>Best Rd</span></div>
+      <div class="menu-stat"><b id="mShards">0</b><span>💎 Shards</span></div>
+      <div class="menu-stat"><b id="mRuns">0</b><span>Runs</span></div>
+    </div>
+    <button id="btnContinue" class="menu-btn green" style="display:none">▶ Continue Run</button>
+    <button id="btnNewRun" class="menu-btn primary">⚔️ Start New Run</button>
+    <div class="menu-row">
+      <button id="btnMeta" class="blue">⚒️ Meta Forge</button>
+      <button id="btnHow">❓ How to Play</button>
+    </div>
+    <div class="menu-ver" id="mVer">RuneForge Tactics v1.0 · Offline Ready</div>
+  </div>
+</div>
+
+<div id="app">
+  <!-- Top HUD -->
+  <div class="hud">
+    <div class="hud-pill" id="hudRound">R1</div>
+    <div class="hud-pill hp" id="hudHp">❤️ 120</div>
+    <div class="hud-pill sparks" id="hudSparks">⚡ 14</div>
+    <div class="hud-pill lv" id="hudLv">Lv3 (1/3)</div>
+    <button class="hud-btn" id="btnSpeed" aria-label="Combat Speed">1×</button>
+    <button class="hud-btn" id="btnPause" aria-label="Pause Menu">☰</button>
+  </div>
+
+  <!-- Trait & Wave Strip -->
+  <div class="strip">
+    <button class="tchip" id="btnTraits" style="flex:0 0 auto">Traits</button>
+    <div class="trait-scroll" id="traitStrip"></div>
+    <div class="wave-tag" id="waveTag">Wave 1</div>
+  </div>
+
+  <!-- Hex Arena -->
+  <div class="arena-wrap">
+    <canvas id="arena"></canvas>
+    <div class="banner hidden" id="arenaBanner"></div>
+    <div class="sel-bar hidden" id="selBar">
+      <span class="sel-name" id="selName"></span>
+      <div class="sel-acts">
+        <button id="btnSelEquip" class="blue" style="display:none">Equip</button>
+        <button id="btnSelInfo">ⓘ</button>
+        <button id="btnSelSell" class="danger">Sell</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bench + Item Bag -->
+  <div class="bench-row">
+    <div class="bench" id="bench"></div>
+    <button class="bag-btn" id="btnBag" aria-label="Item Bag">🎒<span id="bagCount">0</span></button>
+  </div>
+
+  <!-- Action Controls -->
+  <div class="ctrl-row">
+    <button id="btnXp" class="blue">XP 4⚡</button>
+    <button id="btnRoll">Roll 2⚡</button>
+    <button id="btnLock" aria-label="Lock Shop">🔓</button>
+    <button id="btnFight" class="primary">⚔️ FIGHT</button>
+  </div>
+
+  <!-- Shop -->
+  <div class="shop" id="shop"></div>
+</div>
+
+<!-- Generic Modal Shell -->
+<div class="modal-bg hidden" id="modalBg">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-hd">
+      <h2 id="modalTitle">Modal</h2>
+      <button class="modal-close" id="modalClose" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="./js/data.js"></script>
+<script src="./js/sim.js"></script>
+<script src="./js/audio.js"></script>
+<script src="./js/art.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>
