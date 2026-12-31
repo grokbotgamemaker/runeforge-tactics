@@ -726,34 +726,93 @@
       <div class="card-row"><b>💰 Economy &amp; Comebacks</b><span>Save Sparks for <b>+1 Interest per 10⚡</b> (up to +5). Win or loss streaks pay up to +3⚡, and losing a round gives a <b>free reroll</b>! Buy XP (4⚡) to raise your board size up to 10.</span></div>
       <div class="card-row"><b>👑 50-Round Campaign + Endless</b><span>Face coherent AI trait teams and a <b>Boss every 10 rounds</b> (beating a Boss heals +15 HP and drops a Relic!). Pick Runic Augments and Skyforge Drafts along the way, then push into Endless Mode past Round 50.</span></div>
     `;
+    const rolesGuide = `<div class="card-row active"><b>🦸 Hero Roles</b><span>Start with 5 easy heroes:<br>🗡️ <b>Melee</b> (Forge Squire): short range, huge damage up close.<br>🏹 <b>Archer</b> (Rime Archer): long range, shoots one enemy from far away.<br>💥 <b>Mage</b> (Pyre Mystic): medium range, fireballs explode on groups.<br>❄️ <b>Frost</b> (Cryo Sage): slows groups of enemies down.<br>🛡️ <b>Support</b> (Bramble Guard): makes nearby heroes stronger.<br>Tap a hero to see its range ring. Beat levels to unlock more heroes in each role!</span></div>
+      <div class="card-row"><b>🗺️ Levels</b><span>Pick a level on the map. Each level has a set number of waves and a <b>boss</b> at the end. Beat a level to unlock the next one, and replay levels to earn more 💎. Earn up to 3 ★: beat it, take no castle damage, and finish fast. <b>Endless Mode</b> unlocks after Level 6.</span></div>
+      <div class="card-row"><b>🔀 Merge or Stack?</b><span>Drag two matching heroes together to <b>merge</b> them into a stronger one. Merges go past Red: <b style="color:#ff4d6d">Red</b> → <b style="color:#5eead4">Prismatic</b> → <b style="color:#f0f9ff">Celestial</b> → <b style="color:#fde68a">Ascended</b>. Red and Celestial give a <b>FREE Power-Up</b>! High tiers get more range, crit and punch through armor.<br>Or <b>keep copies</b> (stack): more heroes cover more of the path and hit more enemies, and each extra copy of the same hero gives that hero <b>+8% damage</b> (Squad bonus).<br>Many small enemies? Stacking helps. Big armored bosses? High-tier heroes help. When you select a hero that can merge, the preview shows what you gain and lose.</span></div>`;
     const tdGuide = `<div class="card-row active"><b>🛡️ Forge Defense (Merge TD)</b><span>Summon heroes onto the 18 tiles along the path. Drag or tap <b>2 matching heroes</b> to merge: <b style="color:#67e8f9">Light Blue</b> → <b style="color:#c084fc">Purple</b> → <b style="color:#ffd447">Gold</b> → <b style="color:#ff4d6d">Red</b>! Reaching <b>Red</b> grants a <b>FREE Hero Power-Up</b>. Spend Sparks on summoning heroes OR buying stackable <b>⚡ Hero Power-Ups</b>!</span></div>`;
-    openModal('How to Play', tdGuide + html);
+    openModal('How to Play', rolesGuide + tdGuide + html);
   }
 
+  const UPGRADE_INFO = {
+    team_atk:     { group: 'Heroes', icon: '⚔️', name: 'Stronger Heroes', say: 'Your heroes hit harder.', val: lv => `+${lv * 3}% damage` },
+    start_sparks: { group: 'Money',  icon: '⚡', name: 'Start With More Sparks', say: 'Begin every level with extra Sparks to summon heroes.', val: lv => `${38 + lv * 4} Sparks` },
+    interest_cap: { group: 'Money',  icon: '💰', name: 'More Sparks Each Wave', say: 'Get extra Sparks after every wave you clear.', val: lv => `+${lv * 3} Sparks per wave` },
+    shard_gain:   { group: 'Money',  icon: '💎', name: 'Earn More Shards', say: 'Get more 💎 shards at the end of every level.', val: lv => `+${lv * 15}% shards` },
+    team_hp:      { group: 'Arena',  icon: '🛡️', name: 'Tougher Arena Troops', say: 'Only for the Arena mode: your troops have more health.', val: lv => `+${lv * 3}% health` }
+  };
+  const UPGRADE_GROUPS = [['Heroes', '⚔️ Heroes'], ['Money', '⚡ Money'], ['Arena', '🏟️ Arena Mode']];
+
+  document.addEventListener('pointerdown', () => { if (SFX.music && !window.__rftMusicStarted) { window.__rftMusicStarted = true; SFX.music('menu'); } }, { once: false });
+
   function openMetaModal() {
-    const upHtml = D.META_UPGRADES.map(u => {
-      const lv = meta.upgrades[u.id] || 0;
-      const cost = u.baseCost + lv * u.step;
-      const maxed = lv >= u.maxLv;
-      return `<div class="card-row">
-        <div class="row-top"><b>${u.icon} ${u.name} (Lv ${lv}/${u.maxLv})</b>
-        <button data-mup="${u.id}" class="${maxed ? '' : 'gold'}" ${maxed || meta.shards < cost ? 'disabled' : ''}>${maxed ? 'MAX' : cost + ' 💎'}</button></div>
-        <span style="color:var(--muted);font-size:12px">${u.desc}</span>
-      </div>`;
-    }).join('');
-
-    const unlockables = D.TROOPS.filter(t => t.unlockCost);
-    const unHtml = unlockables.map(t => {
-      const owned = meta.unlocked.includes(t.id);
-      return `<div class="card-row">
-        <div class="row-top"><b>${t.name} (${t.cost}⚡)</b>
-        <button data-mun="${t.id}" class="${owned ? 'green' : 'blue'}" ${owned || meta.shards < t.unlockCost ? 'disabled' : ''}>${owned ? 'Unlocked' : t.unlockCost + ' 💎'}</button></div>
-        <span style="color:var(--muted);font-size:12px">${t.traits.map(x => D.TRAITS[x].icon + ' ' + D.TRAITS[x].name).join(' + ')} · ${t.abName}</span>
-      </div>`;
-    }).join('');
-
-    openModal(`Meta Forge · ${meta.shards} 💎`, `<div style="font-size:12px;color:var(--cyan)">Permanent account upgrades &amp; Ascended troops:</div>${upHtml}<b style="margin-top:4px;color:var(--gold)">Ascended Roster</b>${unHtml}`);
-
+    const tdMeta = window.RFT_TD_SIM ? window.RFT_TD_SIM.ensureTdMeta(meta) : meta;
+    let html = `<div class="up-shards">You have <b>${meta.shards} 💎</b> shards</div>`;
+    if (!meta.seenUpgradeTip) {
+      html += `<div class="card-row active up-tip"><b>💡 Tip</b><span>Win shards by playing levels. Spend them here to make your heroes stronger. Tap a big <b>Upgrade</b> button to buy!</span></div>`;
+      meta.seenUpgradeTip = true;
+      saveMeta();
+    }
+    if (meta.refundedHp) {
+      html += `<div class="card-row active"><b>💎 We gave you back ${meta.refundedHp} shards!</b><span style="font-size:12px">Castle Health can't be upgraded anymore, so the shards you spent on it were returned.</span></div>`;
+      meta.refundedHp = 0;
+      saveMeta();
+    }
+    for (const [gid, glabel] of UPGRADE_GROUPS) {
+      html += `<div class="zone-hd">${glabel}</div>`;
+      for (const u of D.META_UPGRADES) {
+        const info = UPGRADE_INFO[u.id];
+        if (!info || info.group !== gid) continue;
+        const lv = meta.upgrades[u.id] || 0;
+        const cost = u.baseCost + lv * u.step;
+        const maxed = lv >= u.maxLv;
+        const can = !maxed && meta.shards >= cost;
+        const need = maxed ? '' : (can ? '' : `<span class="up-need">Need ${cost - meta.shards} more 💎</span>`);
+        html += `<div class="up-card${can ? '' : ' dim'}">
+          <div class="up-icon">${info.icon}</div>
+          <div class="up-body">
+            <b class="up-name">${info.name} <small>Lv ${lv}/${u.maxLv}</small></b>
+            <span class="up-say">${info.say}</span>
+            <span class="up-vals">${maxed ? `${info.val(lv)} · MAX` : `${info.val(lv)} ➜ <b>${info.val(lv + 1)}</b>`}</span>
+            ${need}
+          </div>
+          <button data-mup="${u.id}" class="up-btn ${can ? 'gold' : ''}" ${can ? '' : 'disabled'}>${maxed ? 'MAX' : `Upgrade<br>${cost} 💎`}</button>
+        </div>`;
+      }
+    }
+    html += `<div class="zone-hd">🦸 Hero Unlocks</div>`;
+    const TD = window.RFT_TD_DATA;
+    const TS = window.RFT_TD_SIM;
+    if (TD && TS) {
+      for (const fam of Object.values(TD.ROLE_FAMILIES)) {
+        const ids = Object.keys(TD.HERO_ROLES).filter(id => TD.HERO_ROLES[id] === fam.id && TD.HERO_UNLOCKS[id]);
+        if (!ids.length) continue;
+        html += `<div class="fam-hd">${fam.icon} ${fam.name}</div>`;
+        for (const id of ids) {
+          const def = TD.HERO_UNLOCKS[id];
+          const t = D.TROOP_MAP[id];
+          const role = TD.heroRole(id);
+          const prog = TS.getUnlockProgress(id, tdMeta);
+          const owned = !!prog.unlocked;
+          let how = def.label || '';
+          let btn = owned ? `<button class="up-btn green" disabled>Owned</button>` : '';
+          if (def.kind === 'shards' && !owned) {
+            const can = meta.shards >= def.target;
+            how = `Buy with ${def.target} 💎 shards`;
+            btn = `<button data-mun="${id}" class="up-btn ${can ? 'blue' : ''}" ${can ? '' : 'disabled'}>Buy<br>${def.target} 💎</button>`;
+          }
+          html += `<div class="up-card${owned ? '' : ' dim'}">
+            <div class="up-icon portrait">${A.heroPortraitHTML ? A.heroPortraitHTML(id, 44, { tier: 1 }) : role.icon}</div>
+            <div class="up-body">
+              <b class="up-name">${role.icon} ${t.name}</b>
+              <span class="up-say">${role.desc}</span>
+              <span class="up-vals">${owned ? '✅ Unlocked' : '🔒 How to unlock: ' + how}</span>
+            </div>
+            ${btn}
+          </div>`;
+        }
+      }
+    }
+    openModal('⚒️ Upgrades', html);
     elModalBody.querySelectorAll('[data-mup]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.mup;
@@ -773,9 +832,9 @@
     elModalBody.querySelectorAll('[data-mun]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.mun;
-        const t = D.TROOP_MAP[id];
-        if (!meta.unlocked.includes(id) && meta.shards >= t.unlockCost) {
-          meta.shards -= t.unlockCost;
+        const def = TD.HERO_UNLOCKS[id];
+        if (def && def.kind === 'shards' && !meta.unlocked.includes(id) && meta.shards >= def.target) {
+          meta.shards -= def.target;
           meta.unlocked.push(id);
           SFX.merge3();
           saveMeta();

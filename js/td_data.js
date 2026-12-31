@@ -10,34 +10,45 @@
     1: { tier: 1, name: 'Light Blue', short: 'Blue',   color: '#67e8f9', bg: 'rgba(56,189,248,0.22)', glow: 'rgba(103,232,249,0.55)', dmgMult: 1.00,  aspdMult: 1.00, rangeMult: 1.00 },
     2: { tier: 2, name: 'Purple',     short: 'Purple', color: '#c084fc', bg: 'rgba(192,132,252,0.25)',glow: 'rgba(192,132,252,0.65)', dmgMult: 2.35,  aspdMult: 1.16, rangeMult: 1.08 },
     3: { tier: 3, name: 'Gold',       short: 'Gold',   color: '#ffd447', bg: 'rgba(255,212,71,0.25)', glow: 'rgba(255,212,71,0.75)',  dmgMult: 5.30,  aspdMult: 1.34, rangeMult: 1.16 },
-    4: { tier: 4, name: 'Red',        short: 'Red',    color: '#ff4d6d', bg: 'rgba(255,77,109,0.28)', glow: 'rgba(255,77,109,0.90)',  dmgMult: 11.80, aspdMult: 1.55, rangeMult: 1.25 }
+    4: { tier: 4, name: 'Red',        short: 'Red',    color: '#ff4d6d', bg: 'rgba(255,77,109,0.28)', glow: 'rgba(255,77,109,0.90)',  dmgMult: 11.80, aspdMult: 1.55, rangeMult: 1.25 },
+    // v1.4 tiers beyond Red: less than double raw DPS, but perks (crit, armor pierce, range, extra targets)
+    5: { tier: 5, name: 'Prismatic',  short: 'Prism',  color: '#5eead4', bg: 'rgba(94,234,212,0.26)', glow: 'rgba(167,139,250,0.90)', dmgMult: 20.0,  aspdMult: 1.62, rangeMult: 1.30, critBonus: 0.08, armorPierce: 0.20 },
+    6: { tier: 6, name: 'Celestial',  short: 'Celest', color: '#f0f9ff', bg: 'rgba(186,230,253,0.26)',glow: 'rgba(240,249,255,0.95)', dmgMult: 33.0,  aspdMult: 1.70, rangeMult: 1.36, critBonus: 0.14, armorPierce: 0.35, extraTargets: 1 },
+    7: { tier: 7, name: 'Ascended',   short: 'Ascend', color: '#fde68a', bg: 'rgba(253,230,138,0.30)',glow: 'rgba(244,114,182,0.95)', dmgMult: 54.0,  aspdMult: 1.80, rangeMult: 1.42, critBonus: 0.20, armorPierce: 0.50, extraTargets: 1 }
   };
+  const MAX_TIER = 7;
+  const MILESTONE_TIERS = [4, 6]; // free Hero Power-Up on reaching Red and Celestial
+  // Squad bonus: each extra copy of the same hero on the board gives that hero type +8% damage (max +32%)
+  const SQUAD_BONUS = 0.12;
+  const SQUAD_MAX = 0.48;
 
   // Starter 6 + 15 Unlockable Heroes (21 total, consistent with v1.0 Meta Forge 3 shard unlockables!)
   // unlock: { kind: 'starter' | 'wave' | 'boss' | 'ach' | 'shards', target, label }
   const HERO_UNLOCKS = {
     // 6 Starters
-    bramble_guard:   { kind: 'starter', label: 'Starter Hero' },
-    rime_archer:     { kind: 'starter', label: 'Starter Hero' },
+    // v1.4: 5 role-clear starters
     forge_squire:    { kind: 'starter', label: 'Starter Hero' },
-    mote_acolyte:    { kind: 'starter', label: 'Starter Hero' },
-    cinder_imp:      { kind: 'starter', label: 'Starter Hero' },
+    rime_archer:     { kind: 'starter', label: 'Starter Hero' },
     pyre_mystic:     { kind: 'starter', label: 'Starter Hero' },
+    cryo_sage:       { kind: 'starter', label: 'Starter Hero' },
+    bramble_guard:   { kind: 'starter', label: 'Starter Hero' },
+    // Former starters become level-clear unlocks (existing players keep them via migration)
+    mote_acolyte:    { kind: 'level', target: 2, label: 'Beat Level 2' },
+    cinder_imp:      { kind: 'level', target: 3, label: 'Beat Level 3' },
     // 5 Wave Milestones
-    gale_ranger:     { kind: 'wave', target: 10, label: 'Reach Wave 10 in Forge Defense' },
-    glacier_knight:  { kind: 'wave', target: 15, label: 'Reach Wave 15 in Forge Defense' },
-    volt_striker:    { kind: 'wave', target: 20, label: 'Reach Wave 20 in Forge Defense' },
-    ember_druid:     { kind: 'wave', target: 25, label: 'Reach Wave 25 in Forge Defense' },
-    cryo_sage:       { kind: 'wave', target: 35, label: 'Reach Wave 35 in Forge Defense' },
-    // 4 Boss Kills
-    moss_warden:     { kind: 'boss', target: 10, label: 'Defeat Wave 10 Boss (Magma Warden)' },
-    coil_sentinel:   { kind: 'boss', target: 20, label: 'Defeat Wave 20 Boss (Glacier Matriarch)' },
-    dusk_stalker:    { kind: 'boss', target: 30, label: 'Defeat Wave 30 Boss (Storm Archon)' },
-    obsidian_golem:  { kind: 'boss', target: 40, label: 'Defeat Wave 40 Boss (Void Sovereign)' },
+    gale_ranger:     { kind: 'level', target: 4, label: 'Beat Level 4', legacy: { kind: 'wave', target: 10 } },
+    glacier_knight:  { kind: 'level', target: 6, label: 'Beat Level 6', legacy: { kind: 'wave', target: 15 } },
+    volt_striker:    { kind: 'level', target: 8, label: 'Beat Level 8', legacy: { kind: 'wave', target: 20 } },
+    ember_druid:     { kind: 'level', target: 10, label: 'Beat Level 10', legacy: { kind: 'wave', target: 25 } },
+        // 4 Boss Kills
+    moss_warden:     { kind: 'level', target: 5, label: 'Beat Level 5', legacy: { kind: 'boss', target: 10 } },
+    coil_sentinel:   { kind: 'level', target: 12, label: 'Beat Level 12', legacy: { kind: 'boss', target: 20 } },
+    dusk_stalker:    { kind: 'level', target: 15, label: 'Beat Level 15', legacy: { kind: 'boss', target: 30 } },
+    obsidian_golem:  { kind: 'level', target: 20, label: 'Beat Level 20', legacy: { kind: 'boss', target: 40 } },
     // 3 Achievements
-    void_scribe:     { kind: 'ach',  target: 'red_merge',     label: 'Merge any hero to Red tier' },
-    sunflare_lancer: { kind: 'ach',  target: 'powerups_10',   label: 'Buy 10 Hero Power-Ups in one run' },
-    blight_reaper:   { kind: 'ach',  target: 'wave30_4types', label: 'Clear Wave 30 with ≤4 hero types on board' },
+    void_scribe:     { kind: 'level', target: 9, label: 'Beat Level 9', legacy: { kind: 'ach', target: 'red_merge' } },
+    sunflare_lancer: { kind: 'level', target: 13, label: 'Beat Level 13', legacy: { kind: 'ach', target: 'powerups_10' } },
+    blight_reaper:   { kind: 'level', target: 18, label: 'Beat Level 18', legacy: { kind: 'ach', target: 'wave30_4types' } },
     // 3 Rune Shard unlocks (exact same 3 as v1.0 Meta Forge!)
     aegis_templar:   { kind: 'shards', target: 35,  label: 'Unlock for 35 💎 Rune Shards' },
     tempest_oracle:  { kind: 'shards', target: 65,  label: 'Unlock for 65 💎 Rune Shards' },
@@ -47,18 +58,18 @@
   // TD combat kit for every one of the 21 heroes
   // kind: 'single' | 'aoe' | 'multi' | 'chain' | 'beam' | 'aura' | 'global'
   const TD_SPECS = {
-    bramble_guard:   { dmg: 26, aspd: 0.95, range: 2.1, kind: 'aura',   aoe: 1.15, slow: 0.15, auraAtk: 0.14, kitDesc: 'Thorn shockwaves + buffs adjacent heroes +14% DMG.' },
-    rime_archer:     { dmg: 24, aspd: 1.25, range: 3.3, kind: 'single', proj: 1, slow: 0.28, slowDur: 2.4, kitDesc: 'Long-range frost arrows that Chill & slow enemies.' },
-    forge_squire:    { dmg: 34, aspd: 0.85, range: 1.9, kind: 'aoe',    aoe: 1.15, stun: 0.45, stunEvery: 4, kitDesc: 'Heavy anvil slam dealing AoE cleave & periodic stun.' },
+    bramble_guard:   { dmg: 24, aspd: 0.95, range: 2.0, kind: 'aura',   aoe: 1.15, auraAtk: 0.18, kitDesc: 'Support tank: thorn bursts, and nearby heroes deal +18% damage.' },
+    rime_archer:     { dmg: 27, aspd: 1.20, range: 4.4, kind: 'single', proj: 1, kitDesc: 'Long-range archer: shoots one enemy from very far away.' },
+    forge_squire:    { dmg: 50, aspd: 1.05, range: 1.5, kind: 'single', proj: 1, melee: true, kitDesc: 'Short-range melee bruiser: huge damage, only hits enemies next to its tile.' },
     mote_acolyte:    { dmg: 20, aspd: 1.10, range: 2.9, kind: 'aura',   proj: 1, auraAspd: 0.16, kitDesc: 'Homing aether bolts + buffs adjacent heroes +16% ASPD.' },
     cinder_imp:      { dmg: 30, aspd: 1.30, range: 2.5, kind: 'single', proj: 1, crit: 0.25, burn: 18, kitDesc: 'High-crit burning daggers that ignite foes over 3s.' },
-    pyre_mystic:     { dmg: 32, aspd: 0.82, range: 3.2, kind: 'aoe',    aoe: 1.25, burn: 14, kitDesc: 'Explosive solar orbs dealing splash fire damage.' },
+    pyre_mystic:     { dmg: 32, aspd: 0.85, range: 2.8, kind: 'aoe',    aoe: 1.45, burn: 14, kitDesc: 'Medium-range mage: fireballs explode and splash nearby enemies.' },
 
     gale_ranger:     { dmg: 22, aspd: 1.32, range: 3.4, kind: 'multi',  proj: 3, kitDesc: 'Fires 3 simultaneous wind arrows at path enemies.' },
     glacier_knight:  { dmg: 30, aspd: 0.90, range: 2.2, kind: 'aoe',    aoe: 1.45, slow: 0.36, slowDur: 2.8, kitDesc: 'Wide frost nova chilling entire path bends.' },
     volt_striker:    { dmg: 31, aspd: 1.22, range: 2.8, kind: 'chain',  chains: 3, crit: 0.18, kitDesc: 'Chain lightning arcing across 3 enemies.' },
     ember_druid:     { dmg: 28, aspd: 0.98, range: 2.8, kind: 'aura',   aoe: 1.10, burn: 22, auraAtk: 0.16, auraCrit: 0.10, kitDesc: 'Burning seed splash + buffs neighbors +16% DMG & +10% Crit.' },
-    cryo_sage:       { dmg: 30, aspd: 1.00, range: 3.3, kind: 'beam',   slow: 0.42, stun: 0.70, stunEvery: 4, auraAspd: 0.18, kitDesc: 'Deep Freeze beam + buffs neighbors +18% ASPD.' },
+    cryo_sage:       { dmg: 20, aspd: 1.00, range: 2.9, kind: 'aoe',    aoe: 1.3, slow: 0.45, slowDur: 3.0, kitDesc: 'Frost caster: chills groups of enemies so they move much slower.' },
 
     moss_warden:     { dmg: 29, aspd: 0.92, range: 2.4, kind: 'aoe',    aoe: 1.25, slow: 0.45, stun: 0.75, stunEvery: 3, kitDesc: 'Root snare traps stopping fast & splitting packs.' },
     coil_sentinel:   { dmg: 35, aspd: 1.08, range: 2.7, kind: 'chain',  chains: 4, shieldBreak: 1.75, armorShred: 0.25, kitDesc: 'Tesla arcs shredding Armor & breaking Shields.' },
@@ -172,12 +183,70 @@
     5: { cost: 0,  odds: [30, 48, 22], label: '30% Blue · 48% Purple · 22% Gold' }
   };
 
+
+  // v1.4 Role families: clear role + range band for every hero
+  const ROLE_FAMILIES = {
+    melee:   { id: 'melee',   name: 'Melee',   icon: '🗡️', desc: 'Fights up close with big damage.' },
+    archer:  { id: 'archer',  name: 'Archer',  icon: '🏹', desc: 'Shoots single enemies from far away.' },
+    mage:    { id: 'mage',    name: 'Mage',    icon: '💥', desc: 'Blasts groups of enemies at once.' },
+    frost:   { id: 'frost',   name: 'Frost',   icon: '❄️', desc: 'Slows or stops enemies.' },
+    support: { id: 'support', name: 'Support', icon: '🛡️', desc: 'Makes nearby heroes stronger.' }
+  };
+  const HERO_ROLES = {
+    forge_squire: 'melee', cinder_imp: 'melee', sunflare_lancer: 'melee', blight_reaper: 'melee',
+    rime_archer: 'archer', gale_ranger: 'archer', dusk_stalker: 'archer', tempest_oracle: 'archer',
+    pyre_mystic: 'mage', volt_striker: 'mage', void_scribe: 'mage', cinder_colossus: 'mage',
+    cryo_sage: 'frost', glacier_knight: 'frost', moss_warden: 'frost',
+    bramble_guard: 'support', mote_acolyte: 'support', ember_druid: 'support', coil_sentinel: 'support', obsidian_golem: 'support', aegis_templar: 'support'
+  };
+  function rangeBand(troopId) {
+    const r = (TD_SPECS[troopId] || {}).range || 2.5;
+    if (r <= 2.0) return 'Short';
+    if (r <= 3.3) return 'Medium';
+    return 'Long';
+  }
+  function heroRole(troopId) {
+    const fam = ROLE_FAMILIES[HERO_ROLES[troopId] || 'mage'];
+    return { family: fam.id, name: fam.name, icon: fam.icon, range: rangeBand(troopId), desc: (TD_SPECS[troopId] || {}).kitDesc || '' };
+  }
+
+  // v1.4 Level map: 24 levels in 4 zones. diff = difficulty wave offset into the classic curve.
+  const ZONES = [
+    { id: 1, name: 'Ember Gate',   icon: '🔥', color: '#fb923c' },
+    { id: 2, name: 'Frost Pass',   icon: '❄️', color: '#67e8f9' },
+    { id: 3, name: 'Storm Spire',  icon: '⚡', color: '#c084fc' },
+    { id: 4, name: 'Void Crown',   icon: '👑', color: '#ff4d6d' }
+  ];
+  const LEVEL_NAMES = [
+    'First Sparks','Winding Road','Twin Bends','Cinder Path','Gate Guardian','Old Bridge',
+    'Snowy Steps','Frozen Ford','Icewind Pass','Glacier Gate','Frostbite Ridge','Matriarch\'s Hall',
+    'Thunder Steps','Static Fields','Storm Stair','Cloud Watch','Lightning Spire','Archon\'s Peak',
+    'Shadow Gate','Hollow Court','Rift Walk','Void Library','Sovereign\'s Door','Crown of the Void'
+  ];
+  const LEVELS = LEVEL_NAMES.map((name, i) => {
+    const n = i + 1;
+    const waves = n <= 6 ? 10 : (n <= 12 ? 12 : (n <= 18 ? 15 : 18));
+    const startDiff = Math.round(1 + (n - 1) * 0.55);
+    const zone = Math.floor(i / 6) + 1;
+    return {
+      id: n, name, zone, waves, startDiff,
+      hpScale: +(1 + (n - 1) * 0.01).toFixed(3),
+      castleHp: n <= 3 ? 24 : (n <= 14 ? 20 : 18),
+      rewardMult: +(1 + (n - 1) * 0.22).toFixed(2),
+      difficulty: n <= 4 ? 'Easy' : (n <= 9 ? 'Normal' : (n <= 15 ? 'Hard' : (n <= 20 ? 'Very Hard' : 'Brutal')))
+    };
+  });
+  const ENDLESS_UNLOCK_LEVEL = 6;
+  const LEVEL_MAP = {};
+  LEVELS.forEach(l => { LEVEL_MAP[l.id] = l; });
+
   const STARTER_IDS = Object.keys(HERO_UNLOCKS).filter(k => HERO_UNLOCKS[k].kind === 'starter');
 
   const api = {
-    TD_TIERS, HERO_UNLOCKS, STARTER_IDS, TD_SPECS, getHeroPowerUpPool,
+    TD_TIERS, MAX_TIER, MILESTONE_TIERS, SQUAD_BONUS, SQUAD_MAX, HERO_UNLOCKS, STARTER_IDS, TD_SPECS, getHeroPowerUpPool,
     TD_AUGMENTS, TD_AUGMENT_MAP, TD_ENEMIES,
-    TD_COLS, TD_ROWS, TD_PATH, PATH_SET, TD_SLOTS, SUMMON_ODDS
+    TD_COLS, TD_ROWS, TD_PATH, PATH_SET, TD_SLOTS, SUMMON_ODDS,
+    ROLE_FAMILIES, HERO_ROLES, heroRole, rangeBand, ZONES, LEVELS, LEVEL_MAP, ENDLESS_UNLOCK_LEVEL
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

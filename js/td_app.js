@@ -30,6 +30,7 @@
   let unlockQueue = [];
 
   const vfx = new TA.TdVFX();
+  let tdShake = 0;
   const canvas = $('tdArena');
   const ctx = canvas.getContext('2d');
 
@@ -123,10 +124,12 @@
   }
 
   // ---- Start / Continue Forge Defense ----
-  function startTdRun(customLoadout) {
+  let pendingLoadout = null;
+  function startTdRun(customLoadout, levelId) {
     SFX.tap();
     const m = getMeta();
-    tdRun = TS.createTdRun(m, customLoadout || m.loadout);
+    closeModal(true);
+    tdRun = TS.createTdRun(m, customLoadout || m.loadout, null, { levelId: levelId || null });
     saveTdRun();
     enterTd();
   }
@@ -134,8 +137,13 @@
   function continueTdRun() {
     SFX.tap();
     const saved = loadTdRun();
-    if (!saved || saved.over) return startTdRun();
+    if (!saved || saved.over) return openLevelSelect();
     tdRun = saved;
+    // Repair older or partial saves so the HUD never reads missing fields
+    if (typeof tdRun.summonOddsLv !== 'number' || !TD.SUMMON_ODDS[tdRun.summonOddsLv]) tdRun.summonOddsLv = 1;
+    if (!Array.isArray(tdRun.slots) || tdRun.slots.length !== 18) tdRun.slots = new Array(18).fill(null);
+    if (!tdRun.powerUps || typeof tdRun.powerUps !== 'object') tdRun.powerUps = {};
+    if (typeof tdRun.sparks !== 'number') tdRun.sparks = 0;
     enterTd();
   }
 
@@ -146,6 +154,7 @@
     tdPhase = 'prep';
     waveSim = null;
     selectedSlot = -1;
+    SFX.music && SFX.music('level');
     resizeTd();
     renderTdUI();
     if (tdRun.pendingChoice) openTdChoiceModal();
@@ -156,6 +165,7 @@
     saveTdRun();
     $('tdApp').classList.add('hidden');
     tdPhase = 'idle';
+    SFX.music && SFX.music('menu');
     window.RFT_APP.showMainMenu();
   }
 
@@ -164,20 +174,28 @@
     if (!tdRun) return;
     const isBoss = (tdRun.wave % 10 === 0);
     const wEl = $('tdHudWave');
-    wEl.textContent = (tdRun.endless ? '♾️ ' : '') + (isBoss ? '👑 W' : 'W') + tdRun.wave;
+    if (tdRun.levelId && tdRun.levelId !== 'endless') {
+      wEl.textContent = `L${tdRun.levelId} · ${tdRun.wave}/${tdRun.levelWaves}`;
+    } else {
+      wEl.textContent = (tdRun.levelId === 'endless' || tdRun.endless ? '♾️ ' : '') + (isBoss ? '👑 W' : 'W') + tdRun.wave;
+    }
     wEl.className = 'hud-pill' + (isBoss ? ' boss' : '');
     $('tdHudHp').textContent = '❤️ ' + tdRun.hp;
     $('tdHudSparks').textContent = '⚡ ' + tdRun.sparks;
     $('tdBtnSpeed').textContent = tdSpeed + '×';
 
-    const wavePreview = TS.generateTdWave(tdRun.wave);
+    const wavePreview = TS.generateRunWave(tdRun);
     $('tdWaveTag').textContent = (isBoss ? '👑 ' : '') + wavePreview.name;
 
     // Active Traits from distinct heroes on the 18-tile grid
     const tr = S.computeTraits(tdRun.slots.filter(Boolean), []);
     const sorted = Object.keys(D.TRAITS).filter(id => tr.counts[id] > 0)
       .sort((a, b) => (tr.active[b] ? 10 : 0) + tr.counts[b] - ((tr.active[a] ? 10 : 0) + tr.counts[a]));
-    $('tdTraitStrip').innerHTML = sorted.map(id => {
+    // v1.4: keep early play simple — only show traits once one is close to a bonus (2+)
+    const traitsRelevant = sorted.some(id => tr.counts[id] >= 2);
+    $('tdTraitStrip').classList.toggle('hidden', !traitsRelevant);
+    $('tdBtnTraits').classList.toggle('hidden', !traitsRelevant);
+    $('tdTraitStrip').innerHTML = !traitsRelevant ? '' : sorted.map(id => {
       const def = D.TRAITS[id];
       const cnt = tr.counts[id];
       const act = tr.active[id];
@@ -231,8 +249,35 @@
     const tr = D.TROOP_MAP[h.troopId];
     const td = TD.TD_TIERS[h.tier];
     const puN = (tdRun.powerUps[h.troopId] || []).length;
-    $('tdSelName').innerHTML = A.heroPortraitHTML(h.troopId, 30, { tier: h.tier }) + `<span><b style="color:${td.color}">${td.short}</b> ${tr.name}${puN ? ' (+' + puN + '⚡)' : ''}</span>`;
+    $('tdSelName').innerHTML = A.heroPortraitHTML(h.troopId, 30, { tier: h.tier }) + `<span><b style="color:${td.color}">${td.short}</b> ${TD.heroRole(h.troopId).icon} ${tr.name}${puN ? ' (+' + puN + '⚡)' : ''}</span>`;
     $('tdBtnSelSell').textContent = `Sell +${Math.round(6 * Math.pow(h.tier, 1.75))}⚡`;
+    const role = TD.heroRole(h.troopId);
+    const st = TS.computeHeroStats(tdRun, selectedSlot);
+    let mp = $('tdMergePreview');
+    if (!mp) {
+      mp = document.createElement('div');
+      mp.id = 'tdMergePreview';
+      bar.appendChild(mp);
+    }
+    const matches = [];
+    tdRun.slots.forEach((o, i) => { if (o && i !== selectedSlot && o.troopId === h.troopId && o.tier === h.tier && h.tier < TD.MAX_TIER) matches.push(i); });
+    const squadTxt = st.squadCopies > 1 ? ` · 👥 Squad ×${st.squadCopies} (+${Math.round(st.squadBonus * 100)}%)` : '';
+    let html = `<div class="mp-role">${role.icon} ${role.name} · 📏 ${role.range} range${squadTxt}</div>`;
+    if (matches.length) {
+      const pv = TS.previewMerge(tdRun, selectedSlot, matches[0]);
+      if (pv) {
+        const nt = TD.TD_TIERS[pv.newTier];
+        html += `<div class="mp-title">🔀 Merge available → <b style="color:${nt.color}">${nt.name}</b> <span class="mp-hint">(drag onto a glowing match)</span></div>
+          <div class="mp-power">Board power <b>${pv.before}</b> ➜ <b>${pv.after}</b> <span class="${pv.changePct >= 0 ? 'up' : 'down'}">(${pv.changePct >= 0 ? '+' : ''}${pv.changePct}%)</span></div>
+          <div class="mp-gl"><span class="up">Gain:</span> ${pv.gains.join(', ')}</div>
+          <div class="mp-gl"><span class="down">Lose:</span> ${pv.losses.join(', ')}</div>`;
+      }
+    } else if (h.tier >= TD.MAX_TIER) {
+      html += `<div class="mp-title">🌟 Max tier reached</div>`;
+    } else {
+      html += `<div class="mp-title mp-hint">Keep copies for coverage & Squad bonus, or summon a matching ${TD.TD_TIERS[h.tier].short} to merge.</div>`;
+    }
+    mp.innerHTML = html;
     bar.classList.remove('hidden');
   }
 
@@ -250,8 +295,10 @@
         <div class="hero-row" style="width:100%">
           ${A.heroPortraitHTML(o.troopId, 46, { tier: 2 })}
           <div class="hero-row-info">
-            <div class="row-top" style="width:100%"><b>${o.icon} ${o.name} · ${tr.name}</b><span style="color:var(--gold);font-weight:900">${o.bought ? 'BOUGHT' : cost + '⚡'}</span></div>
+            <div class="row-top" style="width:100%"><b>${o.icon} ${o.name} · ${TD.heroRole(o.troopId).icon} ${tr.name}</b><span style="color:var(--gold);font-weight:900">${o.bought ? 'BOUGHT' : cost + '⚡'}</span></div>
             <span>${o.desc} (Owned: ${owned})</span>
+            <span class="role-line"><span class="role-pill">${TD.heroRole(o.troopId).icon} ${TD.heroRole(o.troopId).name}</span><span class="range-pill">📏 ${TD.heroRole(o.troopId).range} range</span></span>
+            <span style="font-size:11px;color:var(--muted)">${TD.heroRole(o.troopId).desc}</span>
           </div>
         </div>
       </button>`;
@@ -297,7 +344,7 @@
     const puHtml = pus.length
       ? pus.map(p => `<span class="tpill hit">${p.icon} ${p.name}</span>`).join('')
       : '<span style="color:var(--muted);font-size:12px">No Power-Ups yet — buy via ⚡ Power-Up or merge to Red!</span>';
-    const tierBar = [1, 2, 3, 4].map(t => {
+    const tierBar = [1, 2, 3, 4, 5, 6, 7].map(t => {
       const def = TD.TD_TIERS[t];
       return `<span class="tpill" style="border-color:${def.color};color:${def.color};${h.tier === t ? 'background:' + def.bg + ';font-weight:900' : 'opacity:.6'}">${def.short} ×${def.dmgMult}</span>`;
     }).join('');
@@ -316,7 +363,8 @@
       </div>
       <div class="card-row">
         <b>Defense Kit</b>
-        <span style="color:var(--muted);font-size:12px">${spec.kitDesc}</span>
+        <div class="role-line"><span class="role-pill">${TD.heroRole(h.troopId).icon} ${TD.heroRole(h.troopId).name}</span><span class="range-pill">📏 ${TD.heroRole(h.troopId).range} range</span>${st.squadCopies > 1 ? `<span class="role-pill">👥 Squad ×${st.squadCopies} (+${Math.round(st.squadBonus * 100)}%)</span>` : ''}</div>
+        <span style="color:var(--muted);font-size:12px">${TD.heroRole(h.troopId).desc}</span>
       </div>
       <div class="card-row">
         <b>Rarity Merge Chain (2 matching → next)</b>
@@ -367,15 +415,16 @@
     const spec = TD.TD_SPECS[troopId];
     const m = getMeta();
     const prog = TS.getUnlockProgress(troopId, m);
-    const tierBar = [1, 2, 3, 4].map(t => {
+    const tierBar = [1, 2, 3, 4, 5, 6, 7].map(t => {
       const def = TD.TD_TIERS[t];
       return `<span class="tpill" style="border-color:${def.color};color:${def.color};background:${def.bg};font-weight:800">${def.short} ×${def.dmgMult}</span>`;
     }).join('');
     const html = `
       ${A.heroShowcaseHTML(troopId, { tier: o.tier || (prog.unlocked ? 3 : 1) })}
       <div class="card-row">
-        <b>Signature Defense Kit</b>
-        <span style="color:var(--muted);font-size:12px">${spec.kitDesc}</span>
+        <b>Role</b>
+        <div class="role-line"><span class="role-pill">${TD.heroRole(troopId).icon} ${TD.heroRole(troopId).name}</span><span class="range-pill">📏 ${TD.heroRole(troopId).range} range</span></div>
+        <span style="color:var(--muted);font-size:12px">${TD.heroRole(troopId).desc}</span>
       </div>
       <div class="card-row">
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px">
@@ -396,6 +445,49 @@
     if (bk) bk.onclick = () => { SFX.tap(); openRosterLoadoutModal(o.launchAfter); };
   }
 
+
+  // ---- v1.4 Level Select ----
+  function starsFor(run) {
+    if (!run.levelCleared) return 0;
+    let st = 1;
+    if (!(run.coreDamage > 0)) st++;
+    const lvl = TD.LEVEL_MAP[run.levelId];
+    if (lvl && (run.levelTime || 0) <= lvl.waves * 32) st++;
+    return st;
+  }
+  function starStr(n) { return '★'.repeat(n) + '☆'.repeat(3 - n); }
+
+  function openLevelSelect() {
+    const m = getMeta();
+    let html = `<div class="lvl-tip">Pick a level. Beat it to unlock the next one. Replay any level for more 💎.</div>`;
+    if (m.refundedHp) html += `<div class="card-row active"><b>💎 Refund: +${m.refundedHp} shards</b><span style="font-size:12px">Castle Health upgrades were removed, so we gave your shards back.</span></div>`;
+    for (const z of TD.ZONES) {
+      html += `<div class="zone-hd" style="color:${z.color}">${z.icon} ${z.name}</div><div class="lvl-grid">`;
+      for (const l of TD.LEVELS.filter(x => x.zone === z.id)) {
+        const unlocked = TS.isLevelUnlocked(m, l.id);
+        const stars = m.levelStars[l.id] || 0;
+        const clearPay = TS.calcTdShards({ levelId: l.id, levelCleared: true, wave: l.waves + 1, redCount: 0 }, { upgrades: {} });
+        html += `<button class="lvl-card${unlocked ? '' : ' locked'}" data-lvl="${l.id}" ${unlocked ? '' : 'disabled'} style="border-color:${unlocked ? z.color : 'rgba(148,163,184,.3)'}">
+          <span class="lvl-num">${unlocked ? l.id : '🔒'}</span>
+          <span class="lvl-name">${l.name}</span>
+          <span class="lvl-meta">${l.waves} waves · 👑 boss</span>
+          <span class="lvl-meta">${l.difficulty}</span>
+          <span class="lvl-pay">💎 ${clearPay}</span>
+          <span class="lvl-stars">${unlocked ? starStr(stars) : ''}</span>
+        </button>`;
+      }
+      html += `</div>`;
+    }
+    const endless = TS.isEndlessUnlocked(m);
+    html += `<button id="lvlEndless" class="menu-btn ${endless ? 'blue' : ''}" ${endless ? '' : 'disabled'}>${endless ? '♾️ Endless Mode' : `🔒 Endless Mode (beat Level ${TD.ENDLESS_UNLOCK_LEVEL})`}</button>`;
+    openModal('🗺️ Choose a Level', html);
+    $('modalBody').querySelectorAll('[data-lvl]').forEach(b => {
+      b.onclick = () => { startTdRun(pendingLoadout || m.loadout, parseInt(b.dataset.lvl, 10)); };
+    });
+    const eb = $('lvlEndless');
+    if (eb) eb.onclick = () => { if (endless) startTdRun(pendingLoadout || m.loadout, 'endless'); };
+  }
+
   function openRosterLoadoutModal(launchAfter) {
     const m = getMeta();
     const sel = new Set(m.loadout);
@@ -403,10 +495,18 @@
       const topBar = `<div class="card-row active">
         <div class="row-top"><b>Summon Loadout (${sel.size}/5)</b><span style="color:var(--gold)">${m.shards} 💎</span></div>
         <span style="font-size:12px;color:var(--muted)">Pick 5 unlocked heroes to appear in your Forge Defense summon pool.</span>
-        ${launchAfter ? `<button id="rlStart" class="primary" ${sel.size !== 5 ? 'disabled' : ''}>🛡️ Start Forge Defense (${sel.size}/5)</button>` : ''}
+        ${launchAfter ? `<button id="rlStart" class="primary" ${sel.size !== 5 ? 'disabled' : ''}>🗺️ Choose a Level (${sel.size}/5)</button>` : ''}
       </div>`;
 
-      const list = D.TROOPS.map(tr => {
+      const ordered = [];
+      for (const fam of Object.values(TD.ROLE_FAMILIES)) {
+        ordered.push({ hd: fam });
+        for (const tr of D.TROOPS) if (TD.HERO_ROLES[tr.id] === fam.id) ordered.push({ tr });
+      }
+      const list = ordered.map(item => {
+        if (item.hd) return `<div class="fam-hd">${item.hd.icon} ${item.hd.name} <small>${item.hd.desc}</small></div>`;
+        const tr = item.tr;
+        const role = TD.heroRole(tr.id);
         const prog = TS.getUnlockProgress(tr.id, m);
         const spec = TD.TD_SPECS[tr.id];
         const inPool = sel.has(tr.id);
@@ -423,8 +523,8 @@
             <span class="roster-tap" data-rlshow="${tr.id}">${A.heroPortraitHTML(tr.id, 56, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}</span>
             <div class="hero-row-info">
               <div class="row-top"><b class="roster-tap" data-rlshow="${tr.id}">${prog.unlocked ? '' : '🔒 '}${tr.name} 🔍</b>${rightBtn}</div>
-              <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
-              <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? spec.kitDesc : 'Unlock: ' + prog.text}</div>
+              <div class="role-line"><span class="role-pill">${role.icon} ${role.name}</span><span class="range-pill range-${role.range.toLowerCase()}">📏 ${role.range} range</span></div>
+              <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? role.desc : '🔒 How to unlock: ' + prog.text}</div>
             </div>
           </div>
         </div>`;
@@ -465,7 +565,9 @@
           m.loadout = [...sel];
           saveMeta(m);
           closeModal(true);
-          startTdRun(m.loadout);
+          pendingLoadout = m.loadout;
+          closeModal(true);
+          openLevelSelect();
         }
       };
     };
@@ -517,34 +619,73 @@
     tdPhase = 'summary';
     tdRun.over = true;
     const m = getMeta();
+    const isLevel = tdRun.levelId && tdRun.levelId !== 'endless';
+    const cleared = isLevel ? !!tdRun.levelCleared : !!wonCampaign;
     const earned = TS.calcTdShards(tdRun, m);
     m.shards += earned;
     m.tdRuns = (m.tdRuns || 0) + 1;
-    if (tdRun.wave > m.tdBestWave) m.tdBestWave = tdRun.wave;
+    let stars = 0;
+    let unlockedNext = 0;
+    if (isLevel) {
+      const wavesDone = cleared ? tdRun.levelWaves : Math.max(0, tdRun.wave - 1);
+      m.levelBest[tdRun.levelId] = Math.max(m.levelBest[tdRun.levelId] || 0, wavesDone);
+      if (cleared) {
+        stars = starsFor(tdRun);
+        m.levelStars[tdRun.levelId] = Math.max(m.levelStars[tdRun.levelId] || 0, stars);
+        if (tdRun.levelId > (m.levelsCleared || 0)) {
+          m.levelsCleared = tdRun.levelId;
+          if (tdRun.levelId < TD.LEVELS.length) unlockedNext = tdRun.levelId + 1;
+        }
+      }
+    } else if (tdRun.wave > m.tdBestWave) {
+      m.tdBestWave = tdRun.wave;
+    }
     const newly = TS.checkUnlocks(m, tdRun);
     saveMeta(m);
     saveTdRun();
 
+    const lvl = isLevel ? TD.LEVEL_MAP[tdRun.levelId] : null;
+    const wavesDone = isLevel ? (cleared ? lvl.waves : Math.max(0, tdRun.wave - 1)) : tdRun.wave;
+    const headline = isLevel
+      ? (cleared ? `You beat Level ${lvl.id}: ${lvl.name}!` : `You made it to wave ${tdRun.wave} of ${lvl.waves}.`)
+      : `You reached wave ${tdRun.wave}!`;
+    const why = isLevel
+      ? (cleared ? `You cleared all ${lvl.waves} waves and beat the boss.` : `You cleared ${wavesDone} wave${wavesDone === 1 ? '' : 's'}, so you still earn some shards.`)
+      : `You survived ${tdRun.wave} waves.`;
+    const starLine = isLevel && cleared
+      ? `<div class="sum-stars">${[1, 2, 3].map(i => `<span style="color:${i <= stars ? '#fbbf24' : '#475569'}">★</span>`).join('')}</div><div style="font-size:12px;color:var(--muted)">★ beat the level · ★ no castle damage · ★ fast clear</div>`
+      : '';
     const unlockNote = newly.length
-      ? `<div class="card-row active"><b>🎉 Unlocked: ${newly.map(id => D.TROOP_MAP[id].name).join(', ')}!</b></div>` : '';
+      ? `<div class="card-row active"><b>🎉 New hero${newly.length > 1 ? 'es' : ''}: ${newly.map(id => D.TROOP_MAP[id].name).join(', ')}!</b></div>` : '';
+    const nextNote = unlockedNext ? `<div class="card-row active"><b>🗺️ Level ${unlockedNext} unlocked!</b></div>` : '';
+    const endlessNote = isLevel && cleared && tdRun.levelId === TD.ENDLESS_UNLOCK_LEVEL ? `<div class="card-row active"><b>♾️ Endless Mode unlocked!</b></div>` : '';
     const html = `
-      <div class="card-row active" style="text-align:center">
-        <b style="font-size:20px;color:${wonCampaign ? 'var(--gold)' : 'var(--cyan)'}">${wonCampaign ? '🏆 Skyforge Defended!' : '🛡️ Defense Complete'}</b>
-        <span style="font-size:15px;font-weight:800">Reached Wave ${tdRun.wave}${tdRun.endless ? ' (Endless)' : ''}</span>
+      <div class="card-row active" style="text-align:center;align-items:center">
+        <b style="font-size:20px;color:${cleared ? 'var(--gold)' : 'var(--cyan)'}">${cleared ? '🏆 Victory!' : '🛡️ Good try!'}</b>
+        <span style="font-size:16px;font-weight:800">${headline}</span>
+        ${starLine}
+        <span style="font-size:22px;font-weight:900;color:var(--gold)">+${earned} 💎</span>
+        <span style="font-size:13px;color:var(--muted)">${why} Spend shards on Upgrades to get stronger!</span>
       </div>
-      ${unlockNote}
+      ${nextNote}${endlessNote}${unlockNote}
       <div class="card-row">
-        <div class="row-top"><span>Enemies Slain</span><b>${tdRun.kills}</b></div>
-        <div class="row-top"><span>Bosses Defeated</span><b>${tdRun.bossesSlain}</b></div>
-        <div class="row-top"><span>Merges (Red Heroes)</span><b>${tdRun.merges} (${tdRun.redCount} 🔴)</b></div>
-        <div class="row-top"><span>Power-Ups Bought</span><b>${tdRun.powerUpsBought}</b></div>
-        <div class="row-top"><span>Rune Shards Earned</span><b style="color:var(--gold)">+${earned} 💎</b></div>
+        <div class="row-top"><span>Enemies beaten</span><b>${tdRun.kills}</b></div>
+        <div class="row-top"><span>Bosses beaten</span><b>${tdRun.bossesSlain}</b></div>
+        <div class="row-top"><span>Merges (Red or higher)</span><b>${tdRun.merges} (${tdRun.redCount} 🔴)</b></div>
+        <div class="row-top"><span>Your shards now</span><b style="color:var(--gold)">${m.shards} 💎</b></div>
       </div>
-      <button id="tdSumAgain" class="primary">🛡️ Play Again</button>
+      <button id="tdSumUp" class="gold">⚒️ Go to Upgrades</button>
+      ${isLevel && cleared && unlockedNext ? `<button id="tdSumNext" class="primary">▶ Next: Level ${unlockedNext}</button>` : ''}
+      <button id="tdSumAgain" class="primary">🔁 ${isLevel ? 'Play This Level Again' : 'Play Again'}</button>
+      <button id="tdSumLevels">🗺️ Level Map</button>
       <button id="tdSumMenu">🏠 Main Menu</button>
     `;
-    openModal('Forge Defense Summary', html, { locked: true });
-    $('tdSumAgain').onclick = () => { closeModal(true); startTdRun(); };
+    openModal(cleared ? 'Level Complete' : 'Run Over', html, { locked: true });
+    $('tdSumUp').onclick = () => { closeModal(true); exitToMenu(); window.RFT_APP.openMetaModal(); };
+    const nb = $('tdSumNext');
+    if (nb) nb.onclick = () => { closeModal(true); startTdRun(null, unlockedNext); };
+    $('tdSumAgain').onclick = () => { closeModal(true); startTdRun(null, tdRun.levelId || null); };
+    $('tdSumLevels').onclick = () => { closeModal(true); exitToMenu(); openLevelSelect(); };
     $('tdSumMenu').onclick = () => { closeModal(true); exitToMenu(); };
   }
 
@@ -587,8 +728,12 @@
   });
 
   function startNextWave() {
+    if (tdRun) {
+      const bossNext = tdRun.levelId && tdRun.levelId !== 'endless' ? tdRun.wave >= tdRun.levelWaves : tdRun.wave % 10 === 0;
+      SFX.music && SFX.music(bossNext ? 'boss' : 'level');
+    }
     if (!tdRun || tdRun.over || tdPhase !== 'prep') return;
-    const wData = TS.generateTdWave(tdRun.wave);
+    const wData = TS.generateRunWave(tdRun);
     waveSim = new TS.TdWaveSim(tdRun, wData);
     tdPhase = 'wave';
     SFX.tap();
@@ -623,7 +768,8 @@
   function handleMergeOrMoveResult(res) {
     if (!res.ok) return;
     if (res.action === 'merge') {
-      if (res.newTier === 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2300, res.hero.troopId, 4); }
+      if (res.newTier >= 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2300, res.hero.troopId, 4); }
+      else if (res.newTier > 4) { SFX.merge3(); showTdBanner(`${TD.TD_TIERS[res.newTier].name.toUpperCase()} ${D.TROOP_MAP[res.hero.troopId].name}!${res.redReward ? ' FREE POWER-UP!' : ''}`, 2000, res.hero.troopId, res.newTier); }
       else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.newTier); }
       if (tdLayout) vfx.spawnMerge(tdLayout, res.slotIdx, res.newTier);
       checkAndCelebrateUnlocks();
@@ -702,10 +848,14 @@
     }
 
     if (tdPhase === 'wave' && waveSim && !tdPaused && !tdRun.pendingChoice) {
+      if (tdRun.levelId) tdRun.levelTime = (tdRun.levelTime || 0) + dt * tdSpeed;
       for (let i = 0; i < tdSpeed; i++) {
         if (!waveSim.done) {
           waveSim.step(dt);
           if (waveSim.events.length && tdLayout) {
+            for (const ev of waveSim.events) {
+              if (ev.type === 'core_hit') { tdShake = Math.min(0.45, tdShake + (ev.val >= 3 ? 0.32 : 0.16)); SFX.coreHit && SFX.coreHit(); }
+            }
             vfx.ingest(waveSim.events, tdLayout);
             waveSim.events.length = 0;
           }
@@ -720,13 +870,17 @@
         waveSim = null;
         const out = TS.resolveTdWave(tdRun, res);
         saveTdRun();
-        if (out.over) {
+        if (out.levelCleared) {
+          SFX.win();
+          finishTdRun(true);
+        } else if (out.over) {
           SFX.lose();
           finishTdRun(false);
         } else {
           SFX.win();
           showTdBanner(`Wave ${out.clearedWave} Cleared! +${out.clearBonus}⚡`, 1500);
           tdPhase = 'prep';
+          SFX.music && SFX.music('level');
           renderTdUI();
           checkAndCelebrateUnlocks();
           if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
@@ -740,9 +894,15 @@
       const dg = (dragSlot >= 0 && dragMoved && tdRun.slots[dragSlot])
         ? { troopId: tdRun.slots[dragSlot].troopId, tier: tdRun.slots[dragSlot].tier, x: dragCur.x, y: dragCur.y }
         : null;
+      ctx.save();
+      if (tdShake > 0) {
+        tdShake = Math.max(0, tdShake - dt);
+        const amp = tdShake * 14 * (window.devicePixelRatio ? Math.min(2, window.devicePixelRatio) : 1);
+        ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
+      }
       TA.renderTdArena(ctx, tdLayout, {
         run: tdRun,
-        isBoss: tdRun.wave % 10 === 0,
+        isBoss: !!(waveSim && waveSim.waveData && waveSim.waveData.isBoss) || (tdRun.levelId && tdRun.levelId !== 'endless' ? tdRun.wave >= tdRun.levelWaves : tdRun.wave % 10 === 0),
         enemies: waveSim ? waveSim.enemies : [],
         selectedSlot,
         selStats,
@@ -752,6 +912,7 @@
         slotAnim: vfx.slotAnim
       });
       vfx.stepAndDraw(ctx, dt);
+      ctx.restore();
     }
 
     requestAnimationFrame(tdLoop);
@@ -763,6 +924,7 @@
     getState: () => ({ tdPhase, tdSpeed, tdRun, waveSim }),
     loadTdRun,
     startTdRun,
+    openLevelSelect,
     continueTdRun,
     startNextWave,
     renderTdUI,
