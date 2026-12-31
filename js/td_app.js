@@ -104,11 +104,9 @@
     const spec = TD.TD_SPECS[tid];
     SFX.merge3();
     const html = `
-      <div class="card-row active" style="text-align:center;align-items:center">
-        <b style="font-size:20px;color:var(--gold)">🎉 NEW HERO UNLOCKED!</b>
-        ${A.heroPortraitHTML(tid, 88, { tier: 3, style: 'margin:6px auto' })}
-        <b style="font-size:18px;color:var(--cyan)">${tr.name}</b>
-        <span style="font-size:13px">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</span>
+      ${A.heroShowcaseHTML(tid, { tier: 3 })}
+      <div class="card-row active" style="text-align:center">
+        <b style="font-size:18px;color:var(--gold)">🎉 NEW HERO UNLOCKED!</b>
       </div>
       <div class="card-row">
         <b>Signature Defense Kit</b>
@@ -305,15 +303,9 @@
     }).join('');
 
     const html = `
+      ${A.heroShowcaseHTML(h.troopId, { tier: h.tier })}
       <div class="card-row" style="border-color:${td.color};background:${td.bg}">
-        <div class="hero-row">
-          ${A.heroPortraitHTML(h.troopId, 68, { tier: h.tier })}
-          <div class="hero-row-info">
-            <div class="row-top"><b style="color:${td.color};font-size:16px">${td.name} ${tr.name}</b><span>${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
-            <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px">
           <div>⚔️ DMG: <b>${st.dmg}</b></div>
           <div>⚡ ASPD: <b>${st.aspd.toFixed(2)}</b></div>
           <div>🎯 RNG: <b>${st.range.toFixed(1)}</b></div>
@@ -368,6 +360,42 @@
     });
   }
 
+  function openHeroShowcaseModal(troopId, opts) {
+    const tr = D.TROOP_MAP[troopId];
+    if (!tr) return;
+    const o = opts || {};
+    const spec = TD.TD_SPECS[troopId];
+    const m = getMeta();
+    const prog = TS.getUnlockProgress(troopId, m);
+    const tierBar = [1, 2, 3, 4].map(t => {
+      const def = TD.TD_TIERS[t];
+      return `<span class="tpill" style="border-color:${def.color};color:${def.color};background:${def.bg};font-weight:800">${def.short} ×${def.dmgMult}</span>`;
+    }).join('');
+    const html = `
+      ${A.heroShowcaseHTML(troopId, { tier: o.tier || (prog.unlocked ? 3 : 1) })}
+      <div class="card-row">
+        <b>Signature Defense Kit</b>
+        <span style="color:var(--muted);font-size:12px">${spec.kitDesc}</span>
+      </div>
+      <div class="card-row">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px">
+          <div>⚔️ Base DMG: <b>${spec.dmg}</b></div>
+          <div>⚡ ASPD: <b>${spec.aspd.toFixed(2)}</b></div>
+          <div>🎯 Range: <b>${spec.range.toFixed(1)}</b></div>
+        </div>
+      </div>
+      <div class="card-row">
+        <b>Rarity Merge Scaling</b>
+        <div class="tier-pills">${tierBar}</div>
+      </div>
+      ${!prog.unlocked ? `<div class="card-row"><b>Unlock Condition</b><span style="color:var(--gold);font-size:12px">🔒 ${prog.text}</span></div>` : ''}
+      ${o.returnToRoster ? '<button id="scBackRoster" class="blue">← Back to Roster</button>' : ''}
+    `;
+    openModal(tr.name, html);
+    const bk = $('scBackRoster');
+    if (bk) bk.onclick = () => { SFX.tap(); openRosterLoadoutModal(o.launchAfter); };
+  }
+
   function openRosterLoadoutModal(launchAfter) {
     const m = getMeta();
     const sel = new Set(m.loadout);
@@ -392,9 +420,9 @@
         }
         return `<div class="card-row${inPool ? ' active' : ''}" style="${prog.unlocked ? '' : 'opacity:0.8'}">
           <div class="hero-row">
-            ${A.heroPortraitHTML(tr.id, 54, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}
+            <span class="roster-tap" data-rlshow="${tr.id}">${A.heroPortraitHTML(tr.id, 56, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}</span>
             <div class="hero-row-info">
-              <div class="row-top"><b>${prog.unlocked ? '' : '🔒 '}${tr.name}</b>${rightBtn}</div>
+              <div class="row-top"><b class="roster-tap" data-rlshow="${tr.id}">${prog.unlocked ? '' : '🔒 '}${tr.name} 🔍</b>${rightBtn}</div>
               <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
               <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? spec.kitDesc : 'Unlock: ' + prog.text}</div>
             </div>
@@ -403,6 +431,9 @@
       }).join('');
 
       openModal('👥 Hero Roster & Loadout', topBar + list);
+      $('modalBody').querySelectorAll('[data-rlshow]').forEach(el => {
+        el.onclick = () => { SFX.tap(); openHeroShowcaseModal(el.dataset.rlshow, { returnToRoster: true, launchAfter }); };
+      });
       $('modalBody').querySelectorAll('[data-rltog]').forEach(btn => {
         btn.onclick = () => {
           const id = btn.dataset.rltog;
@@ -577,6 +608,7 @@
     if (b) { SFX.tap(); openTdTraitsModal(b.dataset.tdtrait); }
   });
   $('tdBtnSelInfo').addEventListener('click', () => { if (selectedSlot >= 0) openTdHeroInfoModal(selectedSlot); });
+  $('tdSelName').addEventListener('click', () => { if (selectedSlot >= 0) openTdHeroInfoModal(selectedSlot); });
   $('tdBtnSelSell').addEventListener('click', () => {
     if (selectedSlot < 0) return;
     const val = TS.sellHero(tdRun, selectedSlot);
@@ -736,6 +768,7 @@
     renderTdUI,
     openPowerUpShopModal,
     openTdHeroInfoModal,
+    openHeroShowcaseModal,
     openRosterLoadoutModal,
     openTdChoiceModal,
     openTdTraitsModal,

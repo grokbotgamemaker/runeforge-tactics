@@ -4,11 +4,13 @@
   const D = root.RFT_DATA;
   const S = root.RFT_SIM;
 
-  // ---- Retina Hero Sprite Atlas (21 Original Heroes, 7x3 @ 256x256) ----
+  // ---- Ultra-Detail Retina Hero Atlases (384px Hi-Res + 128px Pre-Scaled Mip + 1024px Lazy Showcase) ----
   const HERO_ATLAS_COLS = 7;
   const HERO_ATLAS_ROWS = 3;
-  const HERO_ATLAS_CELL = 256;
+  const HERO_ATLAS_CELL = 384;
+  const HERO_MIP_CELL = 128;
   const HERO_ATLAS_URL = './assets/heroes_atlas.webp';
+  const HERO_MIP_URL = './assets/heroes_atlas_mip.webp';
   const HERO_ORDER = [
     'bramble_guard', 'cinder_imp', 'rime_archer', 'mote_acolyte', 'forge_squire', 'glacier_knight', 'volt_striker',
     'pyre_mystic', 'moss_warden', 'gale_ranger', 'coil_sentinel', 'dusk_stalker', 'ember_druid', 'void_scribe',
@@ -18,7 +20,9 @@
   HERO_ORDER.forEach((id, i) => { HERO_IDX[id] = i; });
 
   const atlasImg = (typeof Image !== 'undefined') ? new Image() : null;
+  const mipImg = (typeof Image !== 'undefined') ? new Image() : null;
   let atlasReady = false;
+  let mipReady = false;
   const readyCallbacks = [];
 
   if (atlasImg) {
@@ -30,8 +34,15 @@
     };
     atlasImg.src = HERO_ATLAS_URL;
   }
+  if (mipImg) {
+    mipImg.decoding = 'async';
+    mipImg.onload = () => { mipReady = true; };
+    mipImg.src = HERO_MIP_URL;
+  }
 
   function isAtlasReady() { return atlasReady && atlasImg && atlasImg.naturalWidth > 0; }
+  function isMipReady() { return mipReady && mipImg && mipImg.naturalWidth > 0; }
+  function heroMasterUrl(troopId) { return `./assets/heroes/${troopId}.webp`; }
   function onAtlasReady(fn) {
     if (isAtlasReady()) fn();
     else readyCallbacks.push(fn);
@@ -54,6 +65,34 @@
     const extraStyle = o.style ? `;${o.style}` : '';
     const badge = o.tier === 4 ? '<span class="hport-crown">👑</span>' : (o.tier === 3 ? '<span class="hport-crown">✦</span>' : '');
     return `<span class="hport${tierCls}${lockCls}" style="width:${sz}px;height:${sz}px;background-position:${px.toFixed(3)}% ${py.toFixed(3)}%${extraStyle}">${badge}</span>`;
+  }
+
+  // Full-width dramatic 1024px Hero Showcase with trait-lit studio backdrop, slow Ken Burns pan/zoom & tier frame
+  function heroShowcaseHTML(troopId, opts) {
+    const tr = D.TROOP_MAP[troopId];
+    if (!tr) return '';
+    const o = opts || {};
+    const tier = o.tier || 0;
+    const tierCls = tier ? ` showcase-t${tier}` : '';
+    const c1 = (tr.pal && tr.pal[1]) ? tr.pal[1] : '#38bdf8';
+    const c2 = (tr.pal && tr.pal[0]) ? tr.pal[0] : '#1e293b';
+    const tierBadge = tier && root.RFT_TD_DATA && root.RFT_TD_DATA.TD_TIERS[tier]
+      ? `<span class="showcase-tier" style="border-color:${root.RFT_TD_DATA.TD_TIERS[tier].color};color:${root.RFT_TD_DATA.TD_TIERS[tier].color}">${tier === 4 ? '👑 ' : ''}${root.RFT_TD_DATA.TD_TIERS[tier].name.toUpperCase()}</span>`
+      : (o.star ? `<span class="showcase-tier" style="border-color:#ffd447;color:#ffd447">${'★'.repeat(o.star)}</span>` : '');
+    const roleTag = `${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}`;
+    const traitTags = tr.traits.map(t => `${D.TRAITS[t].icon} ${D.TRAITS[t].name}`).join(' · ');
+    return `
+      <div class="hero-showcase${tierCls}" style="--sc1:${c1};--sc2:${c2}">
+        <div class="showcase-glow"></div>
+        <div class="showcase-motes"></div>
+        <img class="showcase-img" src="${heroMasterUrl(troopId)}" alt="${tr.name}" loading="eager" decoding="sync">
+        <div class="showcase-vignette"></div>
+        ${tierBadge}
+        <div class="showcase-cap">
+          <div class="showcase-name">${o.title || tr.name}</div>
+          <div class="showcase-sub">${roleTag} · ${traitTags}</div>
+        </div>
+      </div>`;
   }
 
   // Precomputed subtle starfield for 60fps backgrounds
@@ -248,22 +287,34 @@
       }
     }
 
-    // ---- Draw Retina Hero Sprite ----
-    const drawW = rad * 2.24;
-    const drawH = rad * 2.24;
+    // ---- Draw Ultra-Sharp Retina Hero Sprite (mip-mapped + subtle rim light) ----
+    const drawW = rad * 2.38;
+    const drawH = rad * 2.38;
     ctx.save();
     ctx.translate(0, bobY);
     ctx.scale(breathSx * atkPop, breathSy * atkPop);
 
-    if (isAtlasReady()) {
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+    const useMip = (drawW * dpr <= 136) && isMipReady();
+    if (useMip || isAtlasReady()) {
+      const img = useMip ? mipImg : atlasImg;
+      const cellSz = useMip ? HERO_MIP_CELL : HERO_ATLAS_CELL;
       const idx = getAtlasIdx(troopId);
-      const sx = (idx % HERO_ATLAS_COLS) * HERO_ATLAS_CELL;
-      const sy = Math.floor(idx / HERO_ATLAS_COLS) * HERO_ATLAS_CELL;
-      if (o.hitFlash > 0 || o.castFlash > 0) {
-        ctx.filter = o.hitFlash > 0 ? 'brightness(2.0)' : 'brightness(1.5) saturate(1.4)';
+      const sx = (idx % HERO_ATLAS_COLS) * cellSz;
+      const sy = Math.floor(idx / HERO_ATLAS_COLS) * cellSz;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      // Subtle crisp rim glow behind sprite so silhouette pops on small phone screens
+      if (o.rim !== false) {
+        ctx.shadowColor = (tier === 4) ? 'rgba(255, 77, 109, 0.75)' : (tier === 3 ? 'rgba(255, 212, 71, 0.65)' : 'rgba(226, 240, 255, 0.42)');
+        ctx.shadowBlur = tier >= 3 ? 6 : 3.5;
       }
-      ctx.drawImage(atlasImg, sx, sy, HERO_ATLAS_CELL, HERO_ATLAS_CELL, -drawW * 0.5, -drawH * 0.58, drawW, drawH);
+      if (o.hitFlash > 0 || o.castFlash > 0) {
+        ctx.filter = o.hitFlash > 0 ? 'brightness(2.0)' : 'brightness(1.45) saturate(1.35)';
+      }
+      ctx.drawImage(img, sx, sy, cellSz, cellSz, -drawW * 0.5, -drawH * 0.62, drawW, drawH);
       ctx.filter = 'none';
+      ctx.shadowBlur = 0;
     } else {
       // Crisp fallback vector while WebP decodes (first ~20ms)
       const pal = o.bossPal || tr.pal;
@@ -590,7 +641,7 @@
 
   root.RFT_ART = {
     HERO_ATLAS_COLS, HERO_ATLAS_ROWS, HERO_ATLAS_CELL, HERO_ORDER,
-    isAtlasReady, onAtlasReady, getAtlasIdx, heroPortraitHTML,
+    isAtlasReady, isMipReady, onAtlasReady, getAtlasIdx, heroPortraitHTML, heroShowcaseHTML, heroMasterUrl,
     computeLayout, hexCenter, pixelToHex, drawTroopSprite, drawMiniPortrait, renderArena, VFX
   };
 })(typeof window !== 'undefined' ? window : globalThis);

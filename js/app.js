@@ -602,15 +602,9 @@
       ? unit.items.map(id => { const it = D.ITEM_MAP[id]; return `<span class="tpill hit">${it.icon} ${it.name}</span>`; }).join('')
       : '<span style="color:var(--muted);font-size:12px">No relics equipped</span>';
     const html = `
+      ${A.heroShowcaseHTML(unit.troopId, { star: unit.star, tier: unit.isBoss ? 4 : Math.min(4, unit.star + 1), title: unit.isBoss ? '👑 ' + unit.bossName : tr.name })}
       <div class="card-row active">
-        <div class="hero-row">
-          ${A.heroPortraitHTML(unit.troopId, 66, { tier: unit.isBoss ? 4 : Math.min(4, unit.star + 1) })}
-          <div class="hero-row-info">
-            <div class="row-top"><b>${unit.isBoss ? '👑 ' + unit.bossName : tr.name} (${'★'.repeat(unit.star)})</b><span>${tr.cost}⚡ · ${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
-            <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join('  ·  ')}</div>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px">
           <div>❤️ HP: <b>${Math.round(tr.hp * sm.hp)}</b></div>
           <div>⚔️ ATK: <b>${Math.round(tr.atk * sm.atk)}</b></div>
           <div>🛡️ ARM: <b>${tr.armor}</b></div>
