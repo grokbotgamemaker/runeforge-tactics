@@ -557,7 +557,7 @@
       if (h && i !== st.dragSlot) {
         const td = TD.TD_TIERS[h.tier];
         const anim = slotAnims && slotAnims[i];
-        A.drawTroopSprite(ctx, h.troopId, pt.x, pt.y + 2, cell * 0.39, {
+        A.drawTroopSprite(ctx, h.troopId, pt.x, pt.y + 3, cell * 0.45, {
           star: 0,
           tier: h.tier,
           now,
@@ -631,7 +631,7 @@
       ctx.fillStyle = td.bg; ctx.fill();
       ctx.strokeStyle = td.color; ctx.lineWidth = 2.8; ctx.stroke();
       ctx.restore();
-      A.drawTroopSprite(ctx, st.dragGhost.troopId, st.dragGhost.x, st.dragGhost.y + 2, cell * 0.41, { star: 0, tier: st.dragGhost.tier, now });
+      A.drawTroopSprite(ctx, st.dragGhost.troopId, st.dragGhost.x, st.dragGhost.y + 3, cell * 0.47, { star: 0, tier: st.dragGhost.tier, now });
     }
   }
 
