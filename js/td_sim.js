@@ -5,6 +5,61 @@
   const S = (typeof module !== 'undefined' && module.exports) ? require('./sim.js') : root.RFT_SIM;
   const TD = (typeof module !== 'undefined' && module.exports) ? require('./td_data.js') : root.RFT_TD_DATA;
 
+  function startHpRefund(lv) {
+    let sum = 0;
+    for (let i = 0; i < lv; i++) sum += 20 + i * 15;
+    return sum;
+  }
+
+
+  // v1.4: board power = total DPS of all heroes (damage × attacks/sec × crit factor × projectiles)
+  function heroDps(run, i) {
+    const st = computeHeroStats(run, i);
+    if (!st) return 0;
+    const critF = 1 + Math.min(1, st.crit || 0) * (st.critDmg || 0.5);
+    return st.dmg * st.aspd * critF * Math.max(1, st.proj || 1);
+  }
+  function boardPower(run) {
+    let p = 0;
+    for (let i = 0; i < run.slots.length; i++) if (run.slots[i]) p += heroDps(run, i);
+    return p;
+  }
+  function tierPerks(tier) {
+    const t = TD.TD_TIERS[tier] || {};
+    const out = [];
+    if (t.rangeMult > 1) out.push(`+${Math.round((t.rangeMult - 1) * 100)}% range`);
+    if (t.critBonus) out.push(`+${Math.round(t.critBonus * 100)}% crit`);
+    if (t.armorPierce) out.push(`ignores ${Math.round(t.armorPierce * 100)}% armor`);
+    if (t.extraTargets) out.push(`hits +${t.extraTargets} target`);
+    if (TD.MILESTONE_TIERS.includes(tier)) out.push('FREE Power-Up');
+    return out;
+  }
+  function previewMerge(run, fromIdx, toIdx) {
+    const src = run.slots[fromIdx], dst = run.slots[toIdx];
+    if (!src || !dst || fromIdx === toIdx) return null;
+    if (src.troopId !== dst.troopId || src.tier !== dst.tier || dst.tier >= TD.MAX_TIER) return null;
+    const clone = JSON.parse(JSON.stringify(run));
+    const before = boardPower(clone);
+    const copiesBefore = clone.slots.filter(o => o && o.troopId === src.troopId).length;
+    clone.slots[fromIdx] = null;
+    clone.slots[toIdx].tier += 1;
+    const after = boardPower(clone);
+    const newTier = dst.tier + 1;
+    const squadBefore = Math.min(TD.SQUAD_MAX, (copiesBefore - 1) * TD.SQUAD_BONUS);
+    const squadAfter = Math.min(TD.SQUAD_MAX, Math.max(0, copiesBefore - 2) * TD.SQUAD_BONUS);
+    return {
+      troopId: src.troopId, fromTier: src.tier, newTier,
+      before: Math.round(before), after: Math.round(after),
+      changePct: before > 0 ? Math.round((after / before - 1) * 100) : 0,
+      gains: ['Frees 1 tile', ...tierPerks(newTier).map(p => `${TD.TD_TIERS[newTier].name}: ${p}`)],
+      losses: [
+        `One fewer ${D.TROOP_MAP[src.troopId].name} on the path`,
+        ...(squadBefore !== squadAfter ? [`Squad bonus ${Math.round(squadBefore * 100)}% → ${Math.round(squadAfter * 100)}%`] : [])
+      ],
+      squadBefore, squadAfter, copiesBefore
+    };
+  }
+
   function ensureTdMeta(meta) {
     const m = meta || S.defaultMeta();
     if (!m.tdBestWave) m.tdBestWave = 0;
@@ -12,8 +67,45 @@
     if (!Array.isArray(m.tdBosses)) m.tdBosses = [];
     if (!m.tdAch || typeof m.tdAch !== 'object') m.tdAch = {};
     if (!Array.isArray(m.unlocked)) m.unlocked = [];
+    if (!m.upgrades) m.upgrades = {};
+
+    // v1.4 migration (runs once, never wipes anything)
+    if (!m.v14) {
+      m.v14 = true;
+      const hadProgress = (m.tdRuns > 0) || (m.tdBestWave > 0) || (m.runsPlayed > 0) || (m.shards > 0) ||
+        m.unlocked.length > 0 || Object.values(m.upgrades).some(v => v > 0) ||
+        (Array.isArray(m.loadout) && m.loadout.some(id => id === 'mote_acolyte' || id === 'cinder_imp'));
+      if (hadProgress) {
+        // Former starters stay available to everyone who already had them
+        for (const id of ['mote_acolyte', 'cinder_imp']) if (!m.unlocked.includes(id)) m.unlocked.push(id);
+      }
+      // Castle health is no longer upgradable: refund every shard spent on it
+      const hpLv = m.upgrades.start_hp || 0;
+      if (hpLv > 0) {
+        m.shards = (m.shards || 0) + startHpRefund(hpLv);
+        m.refundedHp = startHpRefund(hpLv);
+        m.upgrades.start_hp = 0;
+      }
+      // Map old best wave onto the level map so veterans keep their progress
+      if (!m.levelsCleared) m.levelsCleared = Math.max(0, Math.min(TD.LEVELS.length - 1, Math.floor((m.tdBestWave || 0) / 2)));
+    }
+    if (typeof m.levelsCleared !== 'number') m.levelsCleared = 0;
+    if (!m.levelStars || typeof m.levelStars !== 'object') m.levelStars = {};
+    if (!m.levelBest || typeof m.levelBest !== 'object') m.levelBest = {};
+
     if (!Array.isArray(m.loadout) || m.loadout.length !== 5) {
       m.loadout = TD.STARTER_IDS.slice(0, 5);
+    } else {
+      // Gracefully repair a loadout that contains heroes that are now locked or unknown
+      const fixed = [];
+      for (const id of m.loadout) {
+        if (D.TROOP_MAP[id] && isHeroUnlocked(id, m) && !fixed.includes(id)) fixed.push(id);
+      }
+      for (const id of TD.STARTER_IDS) {
+        if (fixed.length >= 5) break;
+        if (!fixed.includes(id)) fixed.push(id);
+      }
+      m.loadout = fixed.slice(0, 5);
     }
     return m;
   }
@@ -24,42 +116,47 @@
     return !!(meta && Array.isArray(meta.unlocked) && meta.unlocked.includes(troopId));
   }
 
+  function legacyEarned(cond, m) {
+    if (!cond) return false;
+    if (cond.kind === 'wave') return (m.tdBestWave || 0) >= cond.target;
+    if (cond.kind === 'boss') return Array.isArray(m.tdBosses) && m.tdBosses.includes(cond.target);
+    if (cond.kind === 'ach') return !!(m.tdAch && m.tdAch[cond.target]);
+    return false;
+  }
+
   function getUnlockProgress(troopId, meta) {
-    const m = ensureTdMeta(meta);
+    const m = meta || S.defaultMeta();
+    if (!Array.isArray(m.unlocked)) m.unlocked = [];
     const u = TD.HERO_UNLOCKS[troopId];
-    if (!u || u.kind === 'starter') return { unlocked: true, pct: 100, text: 'Unlocked (Starter)' };
+    if (!u || u.kind === 'starter') return { unlocked: true, pct: 100, text: 'Starter Hero' };
     if (m.unlocked.includes(troopId)) return { unlocked: true, pct: 100, text: 'Unlocked' };
-    if (u.kind === 'wave') {
-      const cur = m.tdBestWave || 0;
-      return { unlocked: false, pct: Math.min(99, Math.round((cur / u.target) * 100)), text: `Wave ${cur}/${u.target}` };
-    }
-    if (u.kind === 'boss') {
-      const done = m.tdBosses.includes(u.target);
-      return { unlocked: done, pct: done ? 100 : 0, text: u.label };
-    }
-    if (u.kind === 'ach') {
-      const done = !!m.tdAch[u.target];
-      return { unlocked: done, pct: done ? 100 : 0, text: u.label };
+    if (u.kind === 'level') {
+      const cleared = m.levelsCleared || 0;
+      return { unlocked: false, pct: Math.min(99, Math.round((cleared / u.target) * 100)), text: `Beat Level ${u.target}` };
     }
     if (u.kind === 'shards') {
       const cur = m.shards || 0;
-      return { unlocked: false, pct: Math.min(100, Math.round((cur / u.target) * 100)), text: `${cur}/${u.target} 💎`, canBuy: cur >= u.target, cost: u.target };
+      return { unlocked: false, pct: Math.min(100, Math.round((cur / u.target) * 100)), text: `Beat Level ${u.target >= 100 ? 22 : (u.target >= 65 ? 16 : 7)} or buy for ${u.target} 💎`, canBuy: cur >= u.target, cost: u.target };
     }
     return { unlocked: false, pct: 0, text: u.label };
   }
+
+  // Shard heroes also unlock by beating a level, so kids never have to buy them
+  const SHARD_LEVEL = { aegis_templar: 7, tempest_oracle: 16, cinder_colossus: 22 };
 
   function checkUnlocks(meta, run) {
     const m = ensureTdMeta(meta);
     const newly = [];
     if (run) {
-      if (run.wave > m.tdBestWave) m.tdBestWave = run.wave;
+      if (run.wave > m.tdBestWave && !run.levelId) m.tdBestWave = run.wave;
       if (run.redCount > 0) m.tdAch.red_merge = true;
       if (run.powerUpsBought >= 10) m.tdAch.powerups_10 = true;
-      if (run.wave >= 31) {
+      if (run.wave >= 31 && !run.levelId) {
         const distinct = new Set(run.slots.filter(Boolean).map(h => h.troopId)).size;
         if (distinct > 0 && distinct <= 4) m.tdAch.wave30_4types = true;
       }
-      if (Array.isArray(run.bossesDefeated)) {
+      // Level runs use difficulty-offset wave numbers, so they must not feed legacy boss unlocks
+      if (Array.isArray(run.bossesDefeated) && !run.levelId) {
         for (const bw of run.bossesDefeated) {
           if (!m.tdBosses.includes(bw)) m.tdBosses.push(bw);
         }
@@ -69,15 +166,27 @@
       if (isHeroUnlocked(tid, m)) continue;
       const u = TD.HERO_UNLOCKS[tid];
       let earned = false;
-      if (u.kind === 'wave' && m.tdBestWave >= u.target) earned = true;
+      if (u.kind === 'level' && (m.levelsCleared || 0) >= u.target) earned = true;
+      else if (u.kind === 'level' && legacyEarned(u.legacy, m)) earned = true;
+      else if (u.kind === 'wave' && m.tdBestWave >= u.target) earned = true;
       else if (u.kind === 'boss' && m.tdBosses.includes(u.target)) earned = true;
       else if (u.kind === 'ach' && m.tdAch[u.target]) earned = true;
+      else if (u.kind === 'shards' && SHARD_LEVEL[tid] && (m.levelsCleared || 0) >= SHARD_LEVEL[tid]) earned = true;
       if (earned) {
         m.unlocked.push(tid);
         newly.push(tid);
       }
     }
     return newly;
+  }
+
+  function isLevelUnlocked(meta, levelId) {
+    const m = meta || {};
+    return levelId <= (m.levelsCleared || 0) + 1;
+  }
+  function isEndlessUnlocked(meta) {
+    const m = meta || {};
+    return (m.levelsCleared || 0) >= TD.ENDLESS_UNLOCK_LEVEL || (m.tdBestWave || 0) >= 20;
   }
 
   function tdAugVal(run, type) {
@@ -90,7 +199,7 @@
     return sum;
   }
 
-  function createTdRun(meta, customLoadout, rng) {
+  function createTdRun(meta, customLoadout, rng, opts) {
     const m = ensureTdMeta(meta);
     const up = m.upgrades || {};
     const validLoadout = (customLoadout && customLoadout.length >= 1)
@@ -101,8 +210,12 @@
       if (!fallback) break;
       validLoadout.push(fallback);
     }
-    const maxHp = 20 + (up.start_hp || 0) * 2;
-    const startSparks = 38 + (up.start_sparks || 0) * 4;
+    // v1.4: castle HP is fixed per level (no meta HP upgrade)
+    const lvl = opts && opts.levelId && opts.levelId !== 'endless' ? TD.LEVEL_MAP[opts.levelId] : null;
+    const maxHp = lvl ? lvl.castleHp : 20;
+    // Later levels start deeper into the difficulty curve, so they grant head-start Sparks to build a board
+    const headStart = lvl ? Math.round((lvl.startDiff - 1) * 9) : 0;
+    const startSparks = 38 + (up.start_sparks || 0) * 4 + headStart;
     const run = {
       mode: 'td',
       version: D.VERSION,
@@ -110,6 +223,11 @@
       maxHp,
       sparks: startSparks,
       wave: 1,
+      levelId: lvl ? lvl.id : (opts && opts.levelId === 'endless' ? 'endless' : null),
+      levelWaves: lvl ? lvl.waves : 0,
+      diffWave: lvl ? lvl.startDiff : 1,
+      levelTime: 0,
+      coreDamage: 0,
       slots: new Array(TD.TD_SLOTS.length).fill(null),
       summons: 0,
       summonOddsLv: 1,
@@ -224,14 +342,14 @@
       run.slots[fromIdx] = null;
       return { ok: true, action: 'move', slotIdx: toIdx };
     }
-    if (dst.troopId === src.troopId && dst.tier === src.tier && dst.tier < 4) {
+    if (dst.troopId === src.troopId && dst.tier === src.tier && dst.tier < TD.MAX_TIER) {
       // MERGE UP!
       dst.tier += 1;
       run.slots[fromIdx] = null;
       run.merges++;
       let redReward = false;
-      if (dst.tier === 4) {
-        run.redCount++;
+      if (dst.tier === 4) run.redCount++;
+      if (TD.MILESTONE_TIERS.includes(dst.tier)) {
         redReward = true;
         if (!run.pendingChoice) {
           run.pendingChoice = makeHeroPowerUpChoice(dst.troopId, true, rng);
@@ -340,10 +458,14 @@
     const traitMult = 1 + tdAugVal(run, 'traitBoost');
 
     const up = (run.metaSnap && run.metaSnap.upgrades) || {};
-    let dmgMult = tierDef.dmgMult * (1 + (up.team_atk || 0) * 0.03 + tdAugVal(run, 'allDmg'));
+    let dmgMult = tierDef.dmgMult * (1 + tdAugVal(run, 'allDmg'));
+    let squadCopies = 0;
+    for (const o of run.slots) if (o && o.troopId === h.troopId) squadCopies++;
+    const squadBonus = Math.min(TD.SQUAD_MAX, Math.max(0, squadCopies - 1) * TD.SQUAD_BONUS);
+    dmgMult *= (1 + squadBonus);
     let aspdMult = tierDef.aspdMult * (1 + tdAugVal(run, 'allAspd'));
     let rangeMult = tierDef.rangeMult;
-    let crit = (spec.crit || 0.08) + tdAugVal(run, 'allCrit');
+    let crit = (spec.crit || 0.08) + tdAugVal(run, 'allCrit') + (tierDef.critBonus || 0);
     let critDmg = 0.65 + (tdAugVal(run, 'allCrit') > 0 ? 0.40 : 0);
     let extraProj = 0;
     let aoeMult = 1.0;
@@ -412,8 +534,10 @@
       aspd: spec.aspd * aspdMult,
       range: spec.range * rangeMult,
       crit, critDmg,
-      proj: (spec.proj || 1) + extraProj,
-      aoe: (spec.aoe || 0) * aoeMult,
+      proj: (spec.proj || 1) + extraProj + (tierDef.extraTargets || 0),
+      armorPierce: tierDef.armorPierce || 0,
+      squadCopies, squadBonus,
+      aoe: (spec.aoe || 0) * aoeMult * (1 + 0.12 * (tierDef.extraTargets || 0)),
       chains: (spec.chains || 0) + extraChain,
       pierce: (spec.pierce || 0) + extraPierce,
       slow: Math.min(0.70, (spec.slow || 0) + slowBonus),
@@ -434,6 +558,30 @@
   }
 
   // ---- Wave Enemy Blueprint Generator (50+ Waves + Bosses + Endless) ----
+  function generateRunWave(run) {
+    if (run && run.levelId && run.levelId !== 'endless') {
+      const lvl = TD.LEVEL_MAP[run.levelId];
+      const diff = lvl.startDiff + run.wave - 1;
+      const wd = generateTdWave(diff);
+      const last = run.wave >= lvl.waves;
+      if (last && !wd.isBoss) {
+        const bossDef = D.BOSSES[(lvl.id - 1) % D.BOSSES.length];
+        wd.isBoss = true;
+        wd.name = bossDef.name;
+        wd.spawns.push({ type: 'boss', bossName: bossDef.name, bossPal: bossDef.pal, delay: 3.2, hpMult: 11.5 + Math.floor(diff / 10) * 1.4 });
+      } else if (!last && wd.isBoss) {
+        wd.isBoss = false;
+        wd.spawns = wd.spawns.filter(sp => sp.type !== 'boss');
+        wd.name = `Wave ${run.wave}`;
+      }
+      wd.baseHp = Math.round(wd.baseHp * lvl.hpScale);
+      wd.levelWave = run.wave;
+      wd.levelWaves = lvl.waves;
+      return wd;
+    }
+    return generateTdWave(run ? run.wave : 1);
+  }
+
   function generateTdWave(wave) {
     const isBoss = (wave % 10 === 0);
     const bossDef = isBoss ? D.BOSSES[(Math.floor(wave / 10) - 1) % D.BOSSES.length] : null;
@@ -469,10 +617,25 @@
         hpMult: 11.5 + Math.floor(wave / 10) * 1.4
       });
     }
+    // v1.4 wave flavors: swarms (many weak enemies, favor stacked heroes) and iron marches (armored, favor high tiers)
+    let flavor = null;
+    if (!isBoss && wave >= 3) {
+      if (wave % 3 === 0) flavor = 'swarm';
+      else if (wave % 5 === 4) flavor = 'iron';
+    }
+    if (flavor === 'swarm') {
+      const extra = Math.round(count * 0.5);
+      const base = spawns.length;
+      for (let i = 0; i < extra; i++) spawns.push({ type: i % 2 ? 'fast' : 'normal', delay: (base + i) * 0.3, hpMult: 0.55 });
+      spawns.forEach(sp => { if (sp.hpMult === undefined) sp.hpMult = 0.7; });
+    } else if (flavor === 'iron') {
+      spawns.forEach((sp, i) => { if (i % 2 === 0) sp.type = 'armored'; });
+    }
     return {
       wave,
+      flavor,
       isBoss,
-      name: isBoss ? bossDef.name : `Wave ${wave}`,
+      name: isBoss ? bossDef.name : (flavor === 'swarm' ? `Wave ${wave} · 🐜 Swarm` : (flavor === 'iron' ? `Wave ${wave} · 🛡️ Iron March` : `Wave ${wave}`)),
       subtitle: isBoss ? (wave > 50 ? 'Endless Boss' : bossDef.title) : `${count} enemies`,
       baseHp,
       spawns
@@ -499,7 +662,7 @@
       this._eid++;
       const isBoss = sp.type === 'boss';
       const def = isBoss ? TD.TD_ENEMIES.armored : TD.TD_ENEMIES[sp.type];
-      const maxHp = Math.round(this.waveData.baseHp * (isBoss ? sp.hpMult : def.hpMult) * (sp.mini ? 0.35 : 1));
+      const maxHp = Math.round(this.waveData.baseHp * (isBoss ? sp.hpMult : def.hpMult * (sp.hpMult || 1)) * (sp.mini ? 0.35 : 1));
       const shield = def.shieldFrac ? Math.round(maxHp * def.shieldFrac) : (isBoss ? Math.round(maxHp * 0.25) : 0);
       this.enemies.push({
         id: 'e' + this._eid,
@@ -554,7 +717,7 @@
         dmg *= (1 + st.critDmg);
       }
 
-      const effArmor = Math.max(0, e.armor * (1 - e.shred));
+      const effArmor = Math.max(0, e.armor * (1 - e.shred) * (1 - ((st && st.armorPierce) || 0)));
       dmg *= 100 / (100 + effArmor);
       dmg = Math.max(1, Math.round(dmg));
 
@@ -694,7 +857,7 @@
               }
             }
           } else if (st.kind === 'chain') {
-            const targets = inRange.slice(0, st.chains);
+            const targets = inRange.slice(0, st.chains + ((TD.TD_TIERS[h.tier] || {}).extraTargets || 0));
             let px = hc, py = hr;
             targets.forEach((t, idx) => {
               this.events.push({ type: 'bolt', x1: px, y1: py, x2: t.x, y2: t.y, color: col, ...vMeta, slot: idx === 0 ? i : -1, ability: true });
@@ -703,7 +866,7 @@
               px = t.x; py = t.y;
             });
           } else if (st.kind === 'beam') {
-            const targets = inRange.slice(0, Math.max(2, st.pierce));
+            const targets = inRange.slice(0, Math.max(2, st.pierce) + ((TD.TD_TIERS[h.tier] || {}).extraTargets || 0));
             for (const t of targets) {
               this.events.push({ type: 'bolt', x1: hc, y1: hr, x2: t.x, y2: t.y, color: col, ...vMeta, ability: true });
               this._damageEnemy(t, st.dmg, st, false);
@@ -745,9 +908,11 @@
     const rand = rng || Math.random;
     if (run.hp <= 0) {
       run.over = true;
+      if (res && res.coreHits) run.coreDamage = (run.coreDamage || 0) + res.coreHits;
       return { over: true, wave: run.wave };
     }
     const clearedWave = run.wave;
+    if (res && res.coreHits) run.coreDamage = (run.coreDamage || 0) + res.coreHits;
     // Wave clear Sparks bonus (includes Meta Merchant Guild bonus + Sky Tithe augment)
     const up = (run.metaSnap && run.metaSnap.upgrades) || {};
     const clearBonus = 8 + Math.floor(clearedWave * 0.45) + (up.interest_cap || 0) * 3 + tdAugVal(run, 'waveBonus');
@@ -757,7 +922,13 @@
     // Refresh power-up offer each wave
     rollPowerUpOffer(run, false, rand);
 
-    if (clearedWave === 50 && !run.victoryPrompted) {
+    if (run.levelId && run.levelId !== 'endless' && clearedWave >= run.levelWaves) {
+      run.over = true;
+      run.levelCleared = true;
+      run.wonCampaign = true;
+      return { over: true, levelCleared: true, clearedWave, clearBonus };
+    }
+    if (!run.levelId && clearedWave === 50 && !run.victoryPrompted) {
       run.victoryPrompted = true;
       run.pendingChoice = {
         kind: 'victory',
@@ -776,7 +947,16 @@
   }
 
   function calcTdShards(run, meta) {
-    const base = Math.round(run.wave * 2.4 + run.bossesSlain * 14 + run.redCount * 10 + run.merges * 0.6);
+    let base;
+    if (run.levelId && run.levelId !== 'endless') {
+      const lvl = TD.LEVEL_MAP[run.levelId];
+      const wavesDone = run.levelCleared ? lvl.waves : Math.max(0, run.wave - 1);
+      base = Math.round(wavesDone * 1.6 * lvl.rewardMult + (run.levelCleared ? (10 + lvl.id * 2.5) * lvl.rewardMult : 0) + run.redCount * 4);
+      base = Math.max(3, base);
+      const mult0 = 1 + ((meta && meta.upgrades && meta.upgrades.shard_gain) || 0) * 0.15;
+      return Math.max(3, Math.round(base * mult0));
+    }
+    base = Math.round(run.wave * 2.4 + run.bossesSlain * 14 + run.redCount * 10 + run.merges * 0.6);
     const mult = 1 + ((meta && meta.upgrades && meta.upgrades.shard_gain) || 0) * 0.15;
     return Math.max(6, Math.round(base * mult));
   }
@@ -784,9 +964,9 @@
   const api = {
     ensureTdMeta, isHeroUnlocked, getUnlockProgress, checkUnlocks,
     tdAugVal, createTdRun, getSummonCost, getPowerUpCost, getRerollOfferCost,
-    summonHero, upgradeSummonOdds, mergeOrMove, sellHero,
+    summonHero, upgradeSummonOdds, mergeOrMove, sellHero, heroDps, boardPower, previewMerge, tierPerks,
     rollPowerUpOffer, buyPowerUp, makeHeroPowerUpChoice, makeTdAugmentChoice, applyTdChoice,
-    computeHeroStats, generateTdWave, TdWaveSim, resolveTdWave, calcTdShards
+    computeHeroStats, generateTdWave, generateRunWave, TdWaveSim, isLevelUnlocked, isEndlessUnlocked, SHARD_LEVEL, resolveTdWave, calcTdShards
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

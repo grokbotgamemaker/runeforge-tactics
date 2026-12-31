@@ -96,7 +96,7 @@
       const td = TD.TD_TIERS[tier];
       this.items.push({
         kind: 'merge', x: pt.x, y: pt.y, tier, color: td.color,
-        label: tier === 4 ? '🔴 RED ASCENDED!' : (td.name.toUpperCase() + ' MERGE!'),
+        label: tier === 4 ? '🔴 RED ASCENDED!' : (tier >= 5 ? ('✦ ' + td.name.toUpperCase() + '! FREE POWER-UP?').replace(' FREE POWER-UP?', TD.MILESTONE_TIERS.includes(tier) ? ' FREE POWER-UP!' : '') : (td.name.toUpperCase() + ' MERGE!')),
         maxR: lay.cell * (tier === 4 ? 1.8 : 1.25), t: 0, dur: 1.05
       });
       // Burst sparks
@@ -472,6 +472,20 @@
       ctx.setLineDash([5, 5]);
       ctx.beginPath(); ctx.arc(pt.x, pt.y, st.selStats.range * cell, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.setLineDash([]);
+      const selHero = st.run.slots[selSlot];
+      const role = TD.heroRole ? TD.heroRole(selHero.troopId) : null;
+      if (role) {
+        const rr = st.selStats.range * cell;
+        const lx = pt.x, ly = Math.max(12, pt.y - rr - 8);
+        ctx.font = '900 11px system-ui';
+        const txt = `${role.icon} ${role.name} · ${role.range} range`;
+        const tw = ctx.measureText(txt).width + 12;
+        roundRect(ctx, lx - tw / 2, ly - 9, tw, 17, 8);
+        ctx.fillStyle = 'rgba(8, 14, 30, 0.86)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.7)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(txt, lx, ly);
+      }
       ctx.restore();
     }
 
@@ -488,7 +502,7 @@
       const by = lay.offY + r * cell + pad;
       const bw = cell - pad * 2;
 
-      const isMergeMatch = activeHero && h && i !== st.dragSlot && i !== selSlot && h.troopId === activeHero.troopId && h.tier === activeHero.tier && h.tier < 4;
+      const isMergeMatch = activeHero && h && i !== st.dragSlot && i !== selSlot && h.troopId === activeHero.troopId && h.tier === activeHero.tier && h.tier < TD.MAX_TIER;
       const isHover = st.hoverSlot === i;
 
       // Pedestal / Unmistakable Rarity Frame
@@ -500,14 +514,17 @@
         if (h.tier === 1) { tGrad.addColorStop(0, 'rgba(56, 189, 248, 0.24)'); tGrad.addColorStop(1, 'rgba(12, 34, 64, 0.92)'); }
         else if (h.tier === 2) { tGrad.addColorStop(0, 'rgba(192, 132, 252, 0.30)'); tGrad.addColorStop(1, 'rgba(42, 18, 72, 0.94)'); }
         else if (h.tier === 3) { tGrad.addColorStop(0, 'rgba(255, 212, 71, 0.34)'); tGrad.addColorStop(1, 'rgba(72, 42, 10, 0.95)'); }
-        else { tGrad.addColorStop(0, 'rgba(255, 77, 109, 0.44)'); tGrad.addColorStop(1, 'rgba(76, 12, 28, 0.96)'); }
+        else if (h.tier === 4) { tGrad.addColorStop(0, 'rgba(255, 77, 109, 0.44)'); tGrad.addColorStop(1, 'rgba(76, 12, 28, 0.96)'); }
+        else if (h.tier === 5) { tGrad.addColorStop(0, 'rgba(94, 234, 212, 0.46)'); tGrad.addColorStop(0.5, 'rgba(124, 58, 237, 0.70)'); tGrad.addColorStop(1, 'rgba(30, 12, 60, 0.96)'); }
+        else if (h.tier === 6) { tGrad.addColorStop(0, 'rgba(240, 249, 255, 0.55)'); tGrad.addColorStop(1, 'rgba(30, 58, 110, 0.96)'); }
+        else { tGrad.addColorStop(0, 'rgba(253, 230, 138, 0.60)'); tGrad.addColorStop(0.5, 'rgba(219, 39, 119, 0.55)'); tGrad.addColorStop(1, 'rgba(49, 16, 60, 0.97)'); }
         ctx.fillStyle = tGrad;
         ctx.fill();
 
         ctx.save();
         if (h.tier >= 2 || isMergeMatch) {
           ctx.shadowColor = isMergeMatch ? '#4ade80' : td.glow;
-          ctx.shadowBlur = h.tier === 4 ? (14 + Math.sin(now * 6) * 4) : (h.tier === 3 ? 10 : 6);
+          ctx.shadowBlur = h.tier >= 5 ? (18 + Math.sin(now * 5) * 5) : (h.tier === 4 ? (14 + Math.sin(now * 6) * 4) : (h.tier === 3 ? 10 : 6));
         }
         ctx.strokeStyle = isMergeMatch ? '#4ade80' : td.color;
         ctx.lineWidth = isMergeMatch ? 3.2 : (h.tier === 4 ? 3.2 : (h.tier === 3 ? 2.6 : (h.tier === 2 ? 2.2 : 1.9)));
@@ -531,6 +548,21 @@
           roundRect(ctx, bx + 2.5, by + 2.5, bw - 5, bw - 5, 8);
           ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
           ctx.lineWidth = 1.2;
+          ctx.stroke();
+        } else if (h.tier >= 5) {
+          // Prismatic / Celestial / Ascended: rotating gem corners + inner ring, more gems each tier
+          const gems = h.tier === 5 ? 4 : (h.tier === 6 ? 6 : 8);
+          const cols = h.tier === 5 ? ['#5eead4', '#a78bfa', '#f472b6', '#fde68a'] : (h.tier === 6 ? ['#f0f9ff', '#bae6fd', '#c4b5fd'] : ['#fde68a', '#f472b6', '#ffffff', '#5eead4']);
+          const cxp = bx + bw / 2, cyp = by + bw / 2;
+          for (let g = 0; g < gems; g++) {
+            const a = now * (h.tier === 7 ? 1.2 : 0.7) + g * Math.PI * 2 / gems;
+            const gx = cxp + Math.cos(a) * bw * 0.47, gy = cyp + Math.sin(a) * bw * 0.47;
+            ctx.fillStyle = cols[g % cols.length];
+            ctx.beginPath(); ctx.arc(gx, gy, h.tier === 7 ? 2.6 : 2.1, 0, Math.PI * 2); ctx.fill();
+          }
+          roundRect(ctx, bx + 2.5, by + 2.5, bw - 5, bw - 5, 8);
+          ctx.strokeStyle = h.tier === 6 ? 'rgba(186, 230, 253, 0.85)' : (h.tier === 7 ? 'rgba(253, 230, 138, 0.9)' : 'rgba(167, 139, 250, 0.8)');
+          ctx.lineWidth = 1.3;
           ctx.stroke();
         }
       } else {

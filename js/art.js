@@ -63,7 +63,7 @@
     const tierCls = o.tier ? ` hport-t${o.tier}` : (o.star ? ` hport-s${o.star}` : '');
     const lockCls = o.locked ? ' hport-locked' : '';
     const extraStyle = o.style ? `;${o.style}` : '';
-    const badge = o.tier === 4 ? '<span class="hport-crown">👑</span>' : (o.tier === 3 ? '<span class="hport-crown">✦</span>' : '');
+    const badge = o.tier >= 5 ? `<span class="hport-crown">${o.tier === 7 ? '🌟' : (o.tier === 6 ? '✨' : '💠')}</span>` : (o.tier === 4 ? '<span class="hport-crown">👑</span>' : (o.tier === 3 ? '<span class="hport-crown">✦</span>' : ''));
     return `<span class="hport${tierCls}${lockCls}" style="width:${sz}px;height:${sz}px;background-position:${px.toFixed(3)}% ${py.toFixed(3)}%${extraStyle}">${badge}</span>`;
   }
 
@@ -77,9 +77,11 @@
     const c1 = (tr.pal && tr.pal[1]) ? tr.pal[1] : '#38bdf8';
     const c2 = (tr.pal && tr.pal[0]) ? tr.pal[0] : '#1e293b';
     const tierBadge = tier && root.RFT_TD_DATA && root.RFT_TD_DATA.TD_TIERS[tier]
-      ? `<span class="showcase-tier" style="border-color:${root.RFT_TD_DATA.TD_TIERS[tier].color};color:${root.RFT_TD_DATA.TD_TIERS[tier].color}">${tier === 4 ? '👑 ' : ''}${root.RFT_TD_DATA.TD_TIERS[tier].name.toUpperCase()}</span>`
+      ? `<span class="showcase-tier" style="border-color:${root.RFT_TD_DATA.TD_TIERS[tier].color};color:${root.RFT_TD_DATA.TD_TIERS[tier].color}">${tier >= 5 ? (tier === 7 ? '🌟 ' : '✨ ') : (tier === 4 ? '👑 ' : '')}${root.RFT_TD_DATA.TD_TIERS[tier].name.toUpperCase()}</span>`
       : (o.star ? `<span class="showcase-tier" style="border-color:#ffd447;color:#ffd447">${'★'.repeat(o.star)}</span>` : '');
-    const roleTag = `${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}`;
+    const TD = root.RFT_TD_DATA;
+    const rr = TD && TD.heroRole ? TD.heroRole(troopId) : null;
+    const roleTag = rr ? `${rr.icon} ${rr.name} · 📏 ${rr.range} range` : `${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}`;
     const traitTags = tr.traits.map(t => `${D.TRAITS[t].icon} ${D.TRAITS[t].name}`).join(' · ');
     return `
       <div class="hero-showcase${tierCls}" style="--sc1:${c1};--sc2:${c2}">
@@ -208,7 +210,7 @@
     const phase = o.phase || ((HERO_IDX[troopId] || 0) * 0.73);
     const animate = o.animate !== false;
 
-    const scale = isBoss ? 1.26 : (tier === 4 ? 1.12 : (tier === 3 ? 1.07 : (tier === 2 ? 1.03 : (star === 3 ? 1.15 : (star === 2 ? 1.07 : 1.0)))));
+    const scale = isBoss ? 1.26 : (tier >= 5 ? 1.12 + 0.02 * (tier - 4) : (tier === 4 ? 1.12 : (tier === 3 ? 1.07 : (tier === 2 ? 1.03 : (star === 3 ? 1.15 : (star === 2 ? 1.07 : 1.0))))));
     const rad = r * scale;
 
     // Idle breathing / bobbing
@@ -330,6 +332,50 @@
       ctx.fill();
     }
     ctx.restore();
+
+    // ---- v1.4 tiers beyond Red ----
+    if (tier >= 5) {
+      const pulse = 0.75 + 0.25 * Math.sin(now * 4.2 + phase);
+      const auraCols = tier === 5 ? ['rgba(94,234,212,', 'rgba(167,139,250,'] : (tier === 6 ? ['rgba(240,249,255,', 'rgba(125,211,252,'] : ['rgba(253,230,138,', 'rgba(244,114,182,']);
+      const grad = ctx.createRadialGradient(0, rad * 0.1, rad * 0.15, 0, rad * 0.1, rad * (1.35 + 0.08 * (tier - 4)));
+      grad.addColorStop(0, auraCols[0] + (0.55 * pulse) + ')');
+      grad.addColorStop(0.55, auraCols[1] + '0.28)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(0, rad * 0.1, rad * (1.35 + 0.08 * (tier - 4)), 0, Math.PI * 2); ctx.fill();
+      // Halo ring(s) above the head
+      ctx.save();
+      ctx.lineWidth = Math.max(1.4, rad * 0.07);
+      ctx.strokeStyle = tier === 5 ? `rgba(167,139,250,${0.85 * pulse})` : (tier === 6 ? `rgba(240,249,255,${0.9 * pulse})` : `rgba(253,230,138,${0.95 * pulse})`);
+      ctx.beginPath(); ctx.ellipse(0, -rad * 1.02 + bobY, rad * 0.52, rad * 0.16, 0, 0, Math.PI * 2); ctx.stroke();
+      if (tier >= 6) {
+        ctx.strokeStyle = tier === 6 ? `rgba(196,181,253,${0.7 * pulse})` : `rgba(244,114,182,${0.85 * pulse})`;
+        ctx.beginPath(); ctx.ellipse(0, -rad * 1.16 + bobY, rad * 0.36, rad * 0.11, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (tier === 7) {
+        // Ascended wings of light
+        ctx.fillStyle = `rgba(253,230,138,${0.28 * pulse})`;
+        for (const sgn of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(sgn * rad * 0.45, rad * 0.25);
+          ctx.quadraticCurveTo(sgn * rad * 1.55, -rad * 0.55, sgn * rad * 1.35, -rad * 1.05);
+          ctx.quadraticCurveTo(sgn * rad * 1.05, -rad * 0.2, sgn * rad * 0.5, rad * 0.55);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.restore();
+      if (animate) {
+        const n = tier === 5 ? 5 : (tier === 6 ? 7 : 9);
+        const cols = tier === 5 ? ['#5eead4', '#c4b5fd', '#f9a8d4'] : (tier === 6 ? ['#ffffff', '#bae6fd', '#ddd6fe'] : ['#fde68a', '#f9a8d4', '#ffffff', '#5eead4']);
+        for (let k = 0; k < n; k++) {
+          const ang = now * (tier === 7 ? 1.6 : 1.1) + phase + k * Math.PI * 2 / n;
+          const mx = Math.cos(ang) * rad * 1.02;
+          const my = rad * 0.15 + Math.sin(ang) * rad * 0.42;
+          ctx.fillStyle = cols[k % cols.length];
+          ctx.beginPath(); ctx.arc(mx, my, Math.max(1.6, rad * 0.085), 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
 
     // ---- Tier Visual Upgrades ON Hero ----
     if (tier === 2 && animate) {
