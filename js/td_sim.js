@@ -463,6 +463,15 @@
     for (const o of run.slots) if (o && o.troopId === h.troopId) squadCopies++;
     const squadBonus = Math.min(TD.SQUAD_MAX, Math.max(0, squadCopies - 1) * TD.SQUAD_BONUS);
     dmgMult *= (1 + squadBonus);
+    // v1.4.1 Rally: 9+ heroes on the board, including at least one Gold or higher, give the whole team +15% damage.
+    let rallyBonus = 0;
+    {
+      let count = 0, maxT = 0;
+      const tiersSeen = new Set();
+      for (const o of run.slots) if (o) { count++; maxT = Math.max(maxT, o.tier); }
+      if (maxT >= 3 && count >= 9) rallyBonus = 0.15;
+    }
+    dmgMult *= (1 + rallyBonus);
     let aspdMult = tierDef.aspdMult * (1 + tdAugVal(run, 'allAspd'));
     let rangeMult = tierDef.rangeMult;
     let crit = (spec.crit || 0.08) + tdAugVal(run, 'allCrit') + (tierDef.critBonus || 0);
@@ -536,7 +545,7 @@
       crit, critDmg,
       proj: (spec.proj || 1) + extraProj + (tierDef.extraTargets || 0),
       armorPierce: tierDef.armorPierce || 0,
-      squadCopies, squadBonus,
+      squadCopies, squadBonus, rallyBonus,
       aoe: (spec.aoe || 0) * aoeMult * (1 + 0.12 * (tierDef.extraTargets || 0)),
       chains: (spec.chains || 0) + extraChain,
       pierce: (spec.pierce || 0) + extraPierce,
@@ -734,7 +743,8 @@
       const execThr = tdAugVal(this.run, 'execute');
       if (execThr > 0 && !e.isBoss && e.hp > 0 && e.hp < e.maxHp * execThr) e.hp = 0;
 
-      if (!isDoT) this.events.push({ type: 'dmg', x: e.x, y: e.y, val: dmg, crit: isCrit });
+      if (!isDoT) this.events.push({ type: 'dmg', x: e.x, y: e.y, val: dmg, crit: isCrit, id: e.id });
+      if (!isDoT) e.hitT = 0.12;
 
       if (e.hp <= 0) {
         e.hp = 0;
@@ -742,7 +752,7 @@
         this.run.kills++;
         const spkMult = 1 + tdAugVal(this.run, 'killSparks');
         this.run.sparks += Math.max(1, Math.round(e.reward * spkMult));
-        this.events.push({ type: 'die', x: e.x, y: e.y, color: e.color });
+        this.events.push(e.isBoss ? { type: 'die', x: e.x, y: e.y, color: e.color, isBoss: true, bossName: e.bossName } : { type: 'die', x: e.x, y: e.y, color: e.color });
         if (e.isBoss) {
           this.bossKilled = true;
           this.run.bossesSlain++;
