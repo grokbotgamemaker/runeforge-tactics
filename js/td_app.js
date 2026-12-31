@@ -5,6 +5,7 @@
   const S = window.RFT_SIM;
   const TD = window.RFT_TD_DATA;
   const TS = window.RFT_TD_SIM;
+  const A = window.RFT_ART;
   const TA = window.RFT_TD_ART;
   const SFX = window.RFT_AUDIO;
 
@@ -54,9 +55,13 @@
     } catch (e) {}
   }
 
-  function showTdBanner(txt, ms) {
+  function showTdBanner(txt, ms, troopId, tier) {
     const b = $('tdBanner');
-    b.textContent = txt;
+    if (troopId) {
+      b.innerHTML = A.heroPortraitHTML(troopId, 30, { tier: tier || 1 }) + `<span>${txt}</span>`;
+    } else {
+      b.textContent = txt;
+    }
     b.classList.remove('hidden');
     tdBannerT = (ms || 1800) / 1000;
   }
@@ -99,8 +104,9 @@
     const spec = TD.TD_SPECS[tid];
     SFX.merge3();
     const html = `
-      <div class="card-row active" style="text-align:center">
+      <div class="card-row active" style="text-align:center;align-items:center">
         <b style="font-size:20px;color:var(--gold)">🎉 NEW HERO UNLOCKED!</b>
+        ${A.heroPortraitHTML(tid, 88, { tier: 3, style: 'margin:6px auto' })}
         <b style="font-size:18px;color:var(--cyan)">${tr.name}</b>
         <span style="font-size:13px">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</span>
       </div>
@@ -227,7 +233,7 @@
     const tr = D.TROOP_MAP[h.troopId];
     const td = TD.TD_TIERS[h.tier];
     const puN = (tdRun.powerUps[h.troopId] || []).length;
-    $('tdSelName').innerHTML = `<span style="color:${td.color}">● ${td.short}</span> ${tr.name}${puN ? ' (+' + puN + '⚡)' : ''}`;
+    $('tdSelName').innerHTML = A.heroPortraitHTML(h.troopId, 30, { tier: h.tier }) + `<span><b style="color:${td.color}">${td.short}</b> ${tr.name}${puN ? ' (+' + puN + '⚡)' : ''}</span>`;
     $('tdBtnSelSell').textContent = `Sell +${Math.round(6 * Math.pow(h.tier, 1.75))}⚡`;
     bar.classList.remove('hidden');
   }
@@ -243,8 +249,13 @@
       const owned = (tdRun.powerUps[o.troopId] || []).length;
       const canAfford = tdRun.sparks >= cost && !o.bought;
       return `<button class="choice-btn" data-pubuy="${idx}" ${canAfford ? '' : 'disabled'}>
-        <div class="row-top" style="width:100%"><b>${o.icon} ${o.name} · ${tr.name}</b><span style="color:var(--gold);font-weight:900">${o.bought ? 'BOUGHT' : cost + '⚡'}</span></div>
-        <span>${o.desc} (Owned: ${owned} · applies to all copies)</span>
+        <div class="hero-row" style="width:100%">
+          ${A.heroPortraitHTML(o.troopId, 46, { tier: 2 })}
+          <div class="hero-row-info">
+            <div class="row-top" style="width:100%"><b>${o.icon} ${o.name} · ${tr.name}</b><span style="color:var(--gold);font-weight:900">${o.bought ? 'BOUGHT' : cost + '⚡'}</span></div>
+            <span>${o.desc} (Owned: ${owned})</span>
+          </div>
+        </div>
       </button>`;
     }).join('');
     const html = `
@@ -295,8 +306,13 @@
 
     const html = `
       <div class="card-row" style="border-color:${td.color};background:${td.bg}">
-        <div class="row-top"><b style="color:${td.color};font-size:16px">● ${td.name} ${tr.name}</b><span>${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
-        <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
+        <div class="hero-row">
+          ${A.heroPortraitHTML(h.troopId, 68, { tier: h.tier })}
+          <div class="hero-row-info">
+            <div class="row-top"><b style="color:${td.color};font-size:16px">${td.name} ${tr.name}</b><span>${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
+            <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
+          </div>
+        </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
           <div>⚔️ DMG: <b>${st.dmg}</b></div>
           <div>⚡ ASPD: <b>${st.aspd.toFixed(2)}</b></div>
@@ -325,7 +341,10 @@
   function openTdChoiceModal() {
     if (!tdRun || !tdRun.pendingChoice) return;
     const ch = tdRun.pendingChoice;
-    const html = `<div style="color:var(--muted);font-size:13px">${ch.subtitle}</div>` +
+    const heroBanner = ch.troopId
+      ? `<div class="card-row active" style="flex-direction:row;align-items:center;gap:10px;border-color:#ff4d6d;background:rgba(84,12,30,0.45)">${A.heroPortraitHTML(ch.troopId, 60, { tier: ch.kind === 'red_reward' ? 4 : 3 })}<div style="font-size:13px;color:#fef08a;font-weight:700">${ch.subtitle}</div></div>`
+      : `<div style="color:var(--muted);font-size:13px">${ch.subtitle}</div>`;
+    const html = heroBanner +
       ch.options.map((o, i) => `
         <button class="choice-btn" data-tdch="${i}">
           <b>${o.icon} ${o.name}</b>
@@ -371,10 +390,15 @@
         } else {
           rightBtn = `<span class="tpill">${prog.pct}%</span>`;
         }
-        return `<div class="card-row${inPool ? ' active' : ''}" style="${prog.unlocked ? '' : 'opacity:0.75'}">
-          <div class="row-top"><b>${prog.unlocked ? '' : '🔒 '}${tr.name}</b>${rightBtn}</div>
-          <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
-          <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? spec.kitDesc : 'Unlock: ' + prog.text}</div>
+        return `<div class="card-row${inPool ? ' active' : ''}" style="${prog.unlocked ? '' : 'opacity:0.8'}">
+          <div class="hero-row">
+            ${A.heroPortraitHTML(tr.id, 54, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}
+            <div class="hero-row-info">
+              <div class="row-top"><b>${prog.unlocked ? '' : '🔒 '}${tr.name}</b>${rightBtn}</div>
+              <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join(' · ')}</div>
+              <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? spec.kitDesc : 'Unlock: ' + prog.text}</div>
+            </div>
+          </div>
         </div>`;
       }).join('');
 
@@ -503,7 +527,7 @@
     }
     SFX.buy();
     const td = TD.TD_TIERS[res.hero.tier];
-    showTdBanner(`Summoned ${td.short} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1100);
+    showTdBanner(`Summoned ${td.short} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.hero.tier);
     saveTdRun();
     renderTdUI();
   });
@@ -567,8 +591,8 @@
   function handleMergeOrMoveResult(res) {
     if (!res.ok) return;
     if (res.action === 'merge') {
-      if (res.newTier === 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2200); }
-      else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} Merge!`, 1200); }
+      if (res.newTier === 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2300, res.hero.troopId, 4); }
+      else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.newTier); }
       if (tdLayout) vfx.spawnMerge(tdLayout, res.slotIdx, res.newTier);
       checkAndCelebrateUnlocks();
       if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
@@ -692,7 +716,8 @@
         selStats,
         dragSlot: (dragSlot >= 0 && dragMoved) ? dragSlot : -1,
         hoverSlot: (dragSlot >= 0 && dragMoved) ? hoverSlot : -1,
-        dragGhost: dg
+        dragGhost: dg,
+        slotAnim: vfx.slotAnim
       });
       vfx.stepAndDraw(ctx, dt);
     }

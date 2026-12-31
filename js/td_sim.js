@@ -676,13 +676,16 @@
           else inRange.sort((a, b) => b.pathPos - a.pathPos);
 
           hs.hits++;
-          const col = TD.TD_TIERS[h.tier].color;
+          const trDef = D.TROOP_MAP[h.troopId];
+          const col = (trDef && trDef.pal && trDef.pal[1]) ? trDef.pal[1] : TD.TD_TIERS[h.tier].color;
+          const shape = trDef ? trDef.shape : 'orb';
           const doStun = st.stun > 0 && st.stunEvery > 0 && (hs.hits % st.stunEvery === 0);
+          const vMeta = { slot: i, troopId: h.troopId, shape, tier: h.tier, ability: doStun };
 
           if (st.kind === 'aoe' || (st.kind === 'aura' && st.aoe > 0)) {
             const primary = inRange[0];
-            this.events.push({ type: 'proj', x1: hc, y1: hr, x2: primary.x, y2: primary.y, color: col });
-            this.events.push({ type: 'nova', x: primary.x, y: primary.y, color: col, radius: st.aoe });
+            this.events.push({ type: 'proj', x1: hc, y1: hr, x2: primary.x, y2: primary.y, color: col, ...vMeta, ability: true });
+            this.events.push({ type: 'nova', x: primary.x, y: primary.y, color: col, radius: st.aoe, ...vMeta });
             for (const e of living) {
               if (e.alive && Math.hypot(e.x - primary.x, e.y - primary.y) <= st.aoe) {
                 this._damageEnemy(e, e === primary ? st.dmg : st.dmg * 0.72, st, false);
@@ -694,7 +697,7 @@
             const targets = inRange.slice(0, st.chains);
             let px = hc, py = hr;
             targets.forEach((t, idx) => {
-              this.events.push({ type: 'bolt', x1: px, y1: py, x2: t.x, y2: t.y, color: col });
+              this.events.push({ type: 'bolt', x1: px, y1: py, x2: t.x, y2: t.y, color: col, ...vMeta, slot: idx === 0 ? i : -1, ability: true });
               this._damageEnemy(t, st.dmg * (idx === 0 ? 1 : 0.78), st, false);
               this._applyOnHit(t, st);
               px = t.x; py = t.y;
@@ -702,7 +705,7 @@
           } else if (st.kind === 'beam') {
             const targets = inRange.slice(0, Math.max(2, st.pierce));
             for (const t of targets) {
-              this.events.push({ type: 'bolt', x1: hc, y1: hr, x2: t.x, y2: t.y, color: col });
+              this.events.push({ type: 'bolt', x1: hc, y1: hr, x2: t.x, y2: t.y, color: col, ...vMeta, ability: true });
               this._damageEnemy(t, st.dmg, st, false);
               this._applyOnHit(t, st);
               if (doStun && t.alive) t.stunT = Math.max(t.stunT, st.stun);
@@ -711,7 +714,7 @@
             // single / multi / global
             const targets = inRange.slice(0, st.proj);
             for (const t of targets) {
-              this.events.push({ type: 'proj', x1: hc, y1: hr, x2: t.x, y2: t.y, color: col });
+              this.events.push({ type: 'proj', x1: hc, y1: hr, x2: t.x, y2: t.y, color: col, ...vMeta });
               this._damageEnemy(t, st.dmg, st, false);
               this._applyOnHit(t, st);
               if (doStun && t.alive) t.stunT = Math.max(t.stunT, st.stun);

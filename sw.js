@@ -1,4 +1,4 @@
-const CACHE = 'rft-v2';
+const CACHE = 'rft-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -14,7 +14,8 @@ const ASSETS = [
   './js/td_art.js',
   './js/audio.js',
   './js/app.js',
-  './js/td_app.js'
+  './js/td_app.js',
+  './assets/heroes_atlas.webp'
 ];
 
 self.addEventListener('install', (e) => {

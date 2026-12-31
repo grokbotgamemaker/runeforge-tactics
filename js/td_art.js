@@ -5,6 +5,17 @@
   const TD = root.RFT_TD_DATA;
   const A = root.RFT_ART;
 
+  // Precomputed starfield for zero-alloc 60fps sky-island backdrop
+  const BG_STARS = [];
+  for (let i = 0; i < 48; i++) {
+    BG_STARS.push({
+      rx: ((i * 67 + 13) % 100) / 100,
+      ry: ((i * 43 + 23) % 100) / 100,
+      sz: (i % 4 === 0) ? 2.0 : 1.2,
+      ph: i * 0.91
+    });
+  }
+
   function computeTdLayout(width, height) {
     const padX = 10, padY = 10;
     const cell = Math.floor(Math.min((width - padX * 2) / TD.TD_COLS, (height - padY * 2) / TD.TD_ROWS));
@@ -41,66 +52,317 @@
   }
 
   class TdVFX {
-    constructor() { this.items = []; }
+    constructor() {
+      this.items = [];
+      // Per-slot attack lunge animation state (0..18)
+      this.slotAnim = new Array(TD.TD_SLOTS.length).fill(null);
+    }
+
+    _triggerSlotAnim(slot, dx, dy, ability) {
+      if (slot === undefined || slot < 0 || slot >= this.slotAnim.length) return;
+      const len = Math.hypot(dx, dy) || 1;
+      this.slotAnim[slot] = { t: 1.0, dx: dx / len, dy: dy / len, ability: !!ability };
+    }
+
     ingest(events, lay) {
       for (const ev of events) {
         if (ev.type === 'dmg') {
           const pt = cellCenter(lay, ev.x, ev.y);
-          this.items.push({ kind: 'dmg', x: pt.x + (Math.random() - 0.5) * 12, y: pt.y - 10, val: ev.val, crit: ev.crit, t: 0, dur: 0.62 });
+          this.items.push({ kind: 'dmg', x: pt.x + (Math.random() - 0.5) * 14, y: pt.y - 10, val: ev.val, crit: ev.crit, t: 0, dur: 0.62 });
         } else if (ev.type === 'proj' || ev.type === 'bolt') {
           const a = cellCenter(lay, ev.x1, ev.y1), b = cellCenter(lay, ev.x2, ev.y2);
-          this.items.push({ kind: ev.type, x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: ev.color, t: 0, dur: 0.18 });
+          this._triggerSlotAnim(ev.slot, b.x - a.x, b.y - a.y, ev.ability);
+          const shape = ev.shape || 'orb';
+          this.items.push({
+            kind: ev.type, shape, tier: ev.tier || 1,
+            x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+            color: ev.color || '#67e8f9', t: 0, dur: ev.type === 'bolt' ? 0.22 : 0.19
+          });
+          // Spawn matching impact flash/slash at target
+          this.items.push({
+            kind: 'impact', shape, x: b.x, y: b.y, ang: Math.atan2(b.y - a.y, b.x - a.x),
+            color: ev.color || '#67e8f9', t: -0.10, dur: 0.24
+          });
         } else if (ev.type === 'nova' || ev.type === 'die') {
           const pt = cellCenter(lay, ev.x, ev.y);
-          this.items.push({ kind: ev.type, x: pt.x, y: pt.y, color: ev.color, maxR: (ev.radius || 0.7) * lay.cell, t: 0, dur: 0.30 });
+          this.items.push({ kind: ev.type, x: pt.x, y: pt.y, color: ev.color || '#fbbf24', maxR: (ev.radius || 0.72) * lay.cell, t: 0, dur: 0.34 });
         }
       }
     }
+
     spawnMerge(lay, slotIdx, tier) {
       const [c, r] = TD.TD_SLOTS[slotIdx];
       const pt = cellCenter(lay, c, r);
       const td = TD.TD_TIERS[tier];
-      this.items.push({ kind: 'merge', x: pt.x, y: pt.y, tier, color: td.color, label: tier === 4 ? '🔴 RED ASCENDED!' : (td.name.toUpperCase() + ' MERGE!'), maxR: lay.cell * (tier === 4 ? 1.5 : 1.1), t: 0, dur: 0.95 });
+      this.items.push({
+        kind: 'merge', x: pt.x, y: pt.y, tier, color: td.color,
+        label: tier === 4 ? '🔴 RED ASCENDED!' : (td.name.toUpperCase() + ' MERGE!'),
+        maxR: lay.cell * (tier === 4 ? 1.8 : 1.25), t: 0, dur: 1.05
+      });
+      // Burst sparks
+      const n = tier === 4 ? 14 : 9;
+      for (let k = 0; k < n; k++) {
+        const ang = (Math.PI * 2 * k) / n + Math.random() * 0.3;
+        const spd = lay.cell * (1.1 + Math.random() * 1.1);
+        this.items.push({
+          kind: 'spark', x: pt.x, y: pt.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+          color: (tier === 4 && k % 2 === 0) ? '#fef08a' : td.color, sz: tier === 4 ? 3.5 : 2.6, t: 0, dur: 0.55
+        });
+      }
     }
+
+    stepSlotAnims(dt) {
+      for (let i = 0; i < this.slotAnim.length; i++) {
+        const a = this.slotAnim[i];
+        if (!a) continue;
+        a.t -= dt / 0.19;
+        if (a.t <= 0) this.slotAnim[i] = null;
+      }
+    }
+
     stepAndDraw(ctx, dt) {
+      this.stepSlotAnims(dt);
       for (let i = this.items.length - 1; i >= 0; i--) {
         const v = this.items[i];
         v.t += dt;
+        if (v.t < 0) continue; // delayed impact
         if (v.t >= v.dur) { this.items.splice(i, 1); continue; }
         const p = v.t / v.dur;
         ctx.save();
         if (v.kind === 'proj') {
           const cx = v.x1 + (v.x2 - v.x1) * p, cy = v.y1 + (v.y2 - v.y1) * p;
-          ctx.fillStyle = v.color;
-          ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+          const tx = v.x1 + (v.x2 - v.x1) * Math.max(0, p - 0.32);
+          const ty = v.y1 + (v.y2 - v.y1) * Math.max(0, p - 0.32);
+          const ang = Math.atan2(v.y2 - v.y1, v.x2 - v.x1);
+          if (v.shape === 'bow' || v.shape === 'lance') {
+            // Sleek feathered arrow / radiant lance streak
+            ctx.strokeStyle = v.color;
+            ctx.lineWidth = v.shape === 'lance' ? 3.4 : 2.4;
+            ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(cx, cy); ctx.stroke();
+            ctx.translate(cx, cy); ctx.rotate(ang);
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -3); ctx.lineTo(-4, 3); ctx.closePath(); ctx.fill();
+          } else if (v.shape === 'dagger') {
+            // Spinning shadow/ember blade arc
+            ctx.translate(cx, cy); ctx.rotate(ang + p * 8);
+            ctx.strokeStyle = v.color; ctx.lineWidth = 2.6;
+            ctx.beginPath(); ctx.arc(0, 0, 6, -1.1, 1.1); ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-3, -2.5); ctx.lineTo(-3, 2.5); ctx.closePath(); ctx.fill();
+          } else {
+            // Arcane orb / heavy hammer comet with glowing tail
+            ctx.strokeStyle = v.color; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.globalAlpha = 0.65;
+            ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(cx, cy); ctx.stroke();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = v.color;
+            ctx.beginPath(); ctx.arc(cx, cy, v.tier >= 3 ? 5.5 : 4.3, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.arc(cx, cy, 2.2, 0, Math.PI * 2); ctx.fill();
+          }
         } else if (v.kind === 'bolt') {
           ctx.globalAlpha = 1 - p;
-          ctx.strokeStyle = v.color; ctx.lineWidth = 2.6;
-          ctx.beginPath();
-          ctx.moveTo(v.x1, v.y1);
-          ctx.lineTo((v.x1 + v.x2) / 2 + (Math.random() - 0.5) * 10, (v.y1 + v.y2) / 2 + (Math.random() - 0.5) * 10);
-          ctx.lineTo(v.x2, v.y2);
+          const mid1x = v.x1 + (v.x2 - v.x1) * 0.35 + (Math.random() - 0.5) * 11;
+          const mid1y = v.y1 + (v.y2 - v.y1) * 0.35 + (Math.random() - 0.5) * 11;
+          const mid2x = v.x1 + (v.x2 - v.x1) * 0.68 + (Math.random() - 0.5) * 11;
+          const mid2y = v.y1 + (v.y2 - v.y1) * 0.68 + (Math.random() - 0.5) * 11;
+          ctx.strokeStyle = v.color; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(v.x1, v.y1); ctx.lineTo(mid1x, mid1y); ctx.lineTo(mid2x, mid2y); ctx.lineTo(v.x2, v.y2); ctx.stroke();
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
           ctx.stroke();
+        } else if (v.kind === 'impact') {
+          ctx.globalAlpha = 1 - p;
+          ctx.translate(v.x, v.y);
+          if (v.shape === 'dagger' || v.shape === 'lance') {
+            ctx.rotate(v.ang);
+            ctx.strokeStyle = v.color; ctx.lineWidth = 2.4;
+            const len = 7 + p * 8;
+            ctx.beginPath(); ctx.moveTo(-len, -len * 0.5); ctx.lineTo(len, len * 0.5); ctx.stroke();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
+            ctx.beginPath(); ctx.moveTo(-len * 0.7, len * 0.5); ctx.lineTo(len * 0.7, -len * 0.5); ctx.stroke();
+          } else {
+            ctx.strokeStyle = v.color; ctx.lineWidth = 2.2 * (1 - p) + 0.6;
+            ctx.beginPath(); ctx.arc(0, 0, 4 + p * 12, 0, Math.PI * 2); ctx.stroke();
+          }
+        } else if (v.kind === 'spark') {
+          ctx.globalAlpha = 1 - p;
+          const sx = v.x + v.vx * v.t * (1 - p * 0.4);
+          const sy = v.y + v.vy * v.t * (1 - p * 0.4);
+          ctx.fillStyle = v.color;
+          ctx.beginPath(); ctx.arc(sx, sy, v.sz * (1 - p * 0.5), 0, Math.PI * 2); ctx.fill();
         } else if (v.kind === 'nova' || v.kind === 'die' || v.kind === 'merge') {
           ctx.globalAlpha = 1 - p;
+          if (v.kind === 'merge') {
+            // Radial light flash + double expanding ring
+            const grad = ctx.createRadialGradient(v.x, v.y, 2, v.x, v.y, v.maxR * p);
+            grad.addColorStop(0, 'rgba(255,255,255,0.55)');
+            grad.addColorStop(0.5, v.color);
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.arc(v.x, v.y, v.maxR * p, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(v.x, v.y, v.maxR * p * 0.75, 0, Math.PI * 2); ctx.stroke();
+          }
           ctx.strokeStyle = v.color;
-          ctx.lineWidth = v.kind === 'merge' ? 4 : 2;
+          ctx.lineWidth = v.kind === 'merge' ? 4.5 : 2.6;
           ctx.beginPath(); ctx.arc(v.x, v.y, v.maxR * p, 0, Math.PI * 2); ctx.stroke();
           if (v.kind === 'merge') {
+            ctx.globalAlpha = Math.min(1, (1 - p) * 1.4);
             ctx.font = '900 13px system-ui, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillStyle = '#0b1020'; ctx.fillText(v.label, v.x + 1, v.y - 16 - p * 22 + 1);
-            ctx.fillStyle = v.color; ctx.fillText(v.label, v.x, v.y - 16 - p * 22);
+            ctx.fillStyle = '#0b1020'; ctx.fillText(v.label, v.x + 1, v.y - 18 - p * 26 + 1);
+            ctx.fillStyle = v.tier === 4 ? '#fef08a' : v.color; ctx.fillText(v.label, v.x, v.y - 18 - p * 26);
           }
         } else if (v.kind === 'dmg') {
           ctx.globalAlpha = 1 - p * 0.85;
-          ctx.font = (v.crit ? '900 13px' : '800 11px') + ' system-ui, sans-serif';
+          ctx.font = (v.crit ? '900 14px' : '800 11px') + ' system-ui, sans-serif';
           ctx.textAlign = 'center';
           const txt = v.crit ? v.val + '!' : '' + v.val;
-          ctx.fillStyle = '#0b1020'; ctx.fillText(txt, v.x + 1, v.y - p * 18 + 1);
-          ctx.fillStyle = v.crit ? '#ffd447' : '#f8fafc'; ctx.fillText(txt, v.x, v.y - p * 18);
+          ctx.fillStyle = '#0b1020'; ctx.fillText(txt, v.x + 1, v.y - p * 20 + 1);
+          ctx.fillStyle = v.crit ? '#ffd447' : '#f8fafc'; ctx.fillText(txt, v.x, v.y - p * 20);
         }
         ctx.restore();
       }
+    }
+  }
+
+  // Draw clean, generic, easily readable enemy silhouette (plus imposing Boss!)
+  function drawCleanEnemy(ctx, e, pt, rad, now) {
+    const fy = e.flying ? -6 + Math.sin(now * 6 + e.id) * 2.5 : 0;
+    const cy = pt.y + fy;
+
+    // Ground shadow
+    ctx.fillStyle = e.flying ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(pt.x, pt.y + rad * 0.82, rad * (e.flying ? 0.65 : 0.78), rad * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const outline = e.stunT > 0 ? '#67e8f9' : (e.burnT > 0 ? '#fb923c' : '#090d1a');
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = e.isBoss ? 2.8 : 1.7;
+
+    if (e.isBoss) {
+      // Imposing crowned/horned dread-construct Boss
+      const pulse = 0.75 + 0.25 * Math.sin(now * 5);
+      const aura = ctx.createRadialGradient(pt.x, cy, rad * 0.2, pt.x, cy, rad * 1.45);
+      aura.addColorStop(0, `rgba(255, 77, 109, ${0.42 * pulse})`);
+      aura.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad * 1.45, 0, Math.PI * 2); ctx.fill();
+
+      // Twin curved horns
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(pt.x - rad * 0.55, cy - rad * 0.45);
+      ctx.quadraticCurveTo(pt.x - rad * 1.15, cy - rad * 1.15, pt.x - rad * 0.35, cy - rad * 1.25);
+      ctx.lineTo(pt.x - rad * 0.2, cy - rad * 0.65);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pt.x + rad * 0.55, cy - rad * 0.45);
+      ctx.quadraticCurveTo(pt.x + rad * 1.15, cy - rad * 1.15, pt.x + rad * 0.35, cy - rad * 1.25);
+      ctx.lineTo(pt.x + rad * 0.2, cy - rad * 0.65);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      // Heavy octagonal armored chassis
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI / 4) * i + Math.PI / 8;
+        const rx = pt.x + Math.cos(a) * rad;
+        const ry = cy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      const bGrad = ctx.createRadialGradient(pt.x - rad * 0.2, cy - rad * 0.2, 2, pt.x, cy, rad);
+      bGrad.addColorStop(0, '#ff4d6d');
+      bGrad.addColorStop(0.65, '#9f1239');
+      bGrad.addColorStop(1, '#3b0764');
+      ctx.fillStyle = bGrad; ctx.fill(); ctx.stroke();
+
+      // Glowing dread eyes
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(pt.x - rad * 0.42, cy - rad * 0.14); ctx.lineTo(pt.x - rad * 0.12, cy - rad * 0.04); ctx.lineTo(pt.x - rad * 0.36, cy + rad * 0.08); ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(pt.x + rad * 0.42, cy - rad * 0.14); ctx.lineTo(pt.x + rad * 0.12, cy - rad * 0.04); ctx.lineTo(pt.x + rad * 0.36, cy + rad * 0.08); ctx.closePath(); ctx.fill();
+    } else if (e.flying) {
+      // Clean winged void glider
+      ctx.fillStyle = '#7c3aed';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, cy - rad * 0.7);
+      ctx.lineTo(pt.x + rad * 1.25, cy - rad * 0.1);
+      ctx.lineTo(pt.x + rad * 0.45, cy + rad * 0.45);
+      ctx.lineTo(pt.x, cy + rad * 0.85);
+      ctx.lineTo(pt.x - rad * 0.45, cy + rad * 0.45);
+      ctx.lineTo(pt.x - rad * 1.25, cy - rad * 0.1);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#e9d5ff';
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad * 0.32, 0, Math.PI * 2); ctx.fill();
+    } else if (e.type === 'fast' || e.mini) {
+      // Sleek pointed speed dart
+      ctx.fillStyle = e.color;
+      ctx.beginPath();
+      ctx.moveTo(pt.x + rad * 1.05, cy);
+      ctx.lineTo(pt.x - rad * 0.75, cy - rad * 0.78);
+      ctx.lineTo(pt.x - rad * 0.35, cy);
+      ctx.lineTo(pt.x - rad * 0.75, cy + rad * 0.78);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath(); ctx.arc(pt.x + rad * 0.15, cy, rad * 0.24, 0, Math.PI * 2); ctx.fill();
+    } else if (e.type === 'armored') {
+      // Sturdy metallic hexagonal plate-drone
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const rx = pt.x + Math.cos(a) * rad * 1.05;
+        const ry = cy + Math.sin(a) * rad * 1.05;
+        if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad * 0.52, 0, Math.PI * 2); ctx.stroke();
+    } else if (e.splits > 0) {
+      // Twin-core splitting bio-slime
+      ctx.fillStyle = e.color;
+      ctx.beginPath(); ctx.arc(pt.x - rad * 0.34, cy, rad * 0.68, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(pt.x + rad * 0.34, cy, rad * 0.68, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ecfeff';
+      ctx.beginPath(); ctx.arc(pt.x - rad * 0.32, cy, rad * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(pt.x + rad * 0.32, cy, rad * 0.18, 0, Math.PI * 2); ctx.fill();
+    } else if (e.heals) {
+      // Clean rose healer orb with crisp '+' cross
+      ctx.fillStyle = e.color;
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pt.x - rad * 0.5, cy - rad * 0.16, rad, rad * 0.32);
+      ctx.fillRect(pt.x - rad * 0.16, cy - rad * 0.5, rad * 0.32, rad);
+    } else {
+      // Clean generic crimson/cyan void orb
+      const g = ctx.createRadialGradient(pt.x - rad * 0.25, cy - rad * 0.25, 1, pt.x, cy, rad);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.28, e.color);
+      g.addColorStop(1, '#1e1b4b');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Energy shield bubble
+    if (e.shield > 0) {
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 2.0;
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.16)';
+      ctx.beginPath(); ctx.arc(pt.x, cy, rad + 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Clean readable HP & Shield bars
+    const bw = rad * 2.35, bh = e.isBoss ? 5.5 : 4;
+    const hx = pt.x - bw / 2, hy = cy - rad - (e.isBoss ? 12 : 8);
+    ctx.fillStyle = 'rgba(5, 8, 18, 0.9)';
+    ctx.fillRect(hx - 1, hy - 1, bw + 2, bh + 2);
+    ctx.fillStyle = e.isBoss ? '#ff4d6d' : '#ef4444';
+    ctx.fillRect(hx, hy, bw * Math.max(0, e.hp / e.maxHp), bh);
+    if (e.shield > 0 && e.maxShield > 0) {
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillRect(hx, hy - 2.6, bw * Math.max(0, e.shield / e.maxShield), 2.2);
     }
   }
 
@@ -109,14 +371,21 @@
     const now = performance.now() / 1000;
     ctx.clearRect(0, 0, width, height);
 
-    // Background
-    const bg = ctx.createLinearGradient(0, 0, 0, height);
-    bg.addColorStop(0, st.isBoss ? '#241026' : '#0d152a');
-    bg.addColorStop(1, '#091020');
+    // 1. Rich Obsidian Sky-Island Backdrop + Nebula + Stars
+    const bg = ctx.createRadialGradient(width * 0.5, height * 0.4, 24, width * 0.5, height * 0.5, Math.max(width, height) * 0.82);
+    bg.addColorStop(0, st.isBoss ? '#30102b' : '#152548');
+    bg.addColorStop(0.58, '#0c152b');
+    bg.addColorStop(1, '#060a16');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    // Draw winding road path
+    for (const s of BG_STARS) {
+      const a = 0.18 + 0.25 * (0.5 + 0.5 * Math.sin(now * 1.9 + s.ph));
+      ctx.fillStyle = `rgba(186, 230, 253, ${a.toFixed(2)})`;
+      ctx.fillRect(s.rx * width, s.ry * height, s.sz, s.sz);
+    }
+
+    // 2. Sculpted Runic Stone Winding Road + Animated Flow Chevrons
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -126,55 +395,95 @@
       if (idx === 0) ctx.moveTo(pt.x, pt.y);
       else ctx.lineTo(pt.x, pt.y);
     });
-    ctx.strokeStyle = 'rgba(30, 41, 70, 0.95)';
-    ctx.lineWidth = cell * 0.72;
+    // Outer dark bevel
+    ctx.strokeStyle = 'rgba(4, 8, 20, 0.92)';
+    ctx.lineWidth = cell * 0.80;
     ctx.stroke();
-    ctx.strokeStyle = st.isBoss ? 'rgba(255, 77, 109, 0.35)' : 'rgba(96, 165, 250, 0.28)';
-    ctx.lineWidth = cell * 0.56;
+    // Carved stone surface
+    ctx.strokeStyle = st.isBoss ? 'rgba(54, 24, 52, 0.92)' : 'rgba(26, 39, 68, 0.94)';
+    ctx.lineWidth = cell * 0.68;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    // Inner glowing arcane lane
+    ctx.strokeStyle = st.isBoss ? 'rgba(255, 77, 109, 0.26)' : 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = cell * 0.44;
+    ctx.stroke();
+    // Animated flowing energy dashes
+    ctx.strokeStyle = st.isBoss ? 'rgba(255, 130, 160, 0.36)' : 'rgba(125, 211, 252, 0.30)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([6, 8]);
+    ctx.setLineDash([7, 11]);
+    ctx.lineDashOffset = -now * 24;
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Void Rift Entrance (0,0) & Skyforge Core (6,7)
+    // 3. Swirling Void Rift (0,0) & Faceted Skyforge Core (6,7)
     const startPt = cellCenter(lay, 0, 0);
     const endPt = cellCenter(lay, 6, 7);
     ctx.save();
-    ctx.fillStyle = 'rgba(192, 132, 252, 0.35)';
-    ctx.beginPath(); ctx.arc(startPt.x, startPt.y, cell * 0.42, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.font = '800 11px system-ui'; ctx.fillStyle = '#f3e8ff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Void Rift vortex
+    const rGrad = ctx.createRadialGradient(startPt.x, startPt.y, 2, startPt.x, startPt.y, cell * 0.50);
+    rGrad.addColorStop(0, '#f0abfc');
+    rGrad.addColorStop(0.45, 'rgba(168, 85, 247, 0.72)');
+    rGrad.addColorStop(1, 'rgba(88, 28, 135, 0)');
+    ctx.fillStyle = rGrad;
+    ctx.beginPath(); ctx.arc(startPt.x, startPt.y, cell * 0.50, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.translate(startPt.x, startPt.y);
+    ctx.rotate(now * 1.8);
+    ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.arc(0, 0, cell * 0.36, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    ctx.font = '900 10px system-ui'; ctx.fillStyle = '#fae8ff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('RIFT', startPt.x, startPt.y);
 
-    ctx.fillStyle = 'rgba(255, 212, 71, 0.28)';
-    ctx.beginPath(); ctx.arc(endPt.x, endPt.y, cell * 0.46, 0, Math.PI * 2); ctx.fill();
+    // Skyforge Core crystal citadel
+    const cPulse = 0.85 + 0.15 * Math.sin(now * 3.4);
+    const cGrad = ctx.createRadialGradient(endPt.x, endPt.y, 2, endPt.x, endPt.y, cell * 0.56);
+    cGrad.addColorStop(0, '#fef08a');
+    cGrad.addColorStop(0.45, `rgba(251, 191, 36, ${0.55 * cPulse})`);
+    cGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = cGrad;
+    ctx.beginPath(); ctx.arc(endPt.x, endPt.y, cell * 0.56, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const rx = endPt.x + Math.cos(a) * cell * 0.40;
+      const ry = endPt.y + Math.sin(a) * cell * 0.40;
+      if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.34)'; ctx.fill();
     ctx.strokeStyle = '#ffd447'; ctx.lineWidth = 2.4; ctx.stroke();
-    ctx.fillStyle = '#fef08a'; ctx.fillText('CORE', endPt.x, endPt.y);
+    ctx.font = '900 10px system-ui'; ctx.fillStyle = '#fffbeb';
+    ctx.fillText('CORE', endPt.x, endPt.y);
     ctx.restore();
 
-    // Selected hero range ring
+    // 4. Selected Hero Range Ring
     const selSlot = st.selectedSlot;
     if (selSlot >= 0 && st.run.slots[selSlot] && st.selStats) {
       const [sc, sr] = TD.TD_SLOTS[selSlot];
       const pt = cellCenter(lay, sc, sr);
       ctx.save();
-      ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-      ctx.strokeStyle = 'rgba(103, 232, 249, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.09)';
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
       ctx.beginPath(); ctx.arc(pt.x, pt.y, st.selStats.range * cell, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
     }
 
-    // Draw 18 Build Tiles & Heroes
+    // 5. Draw 18 Sculpted Build Pedestals & Retina Heroes
     const activeHero = (st.dragSlot >= 0 ? st.run.slots[st.dragSlot] : (selSlot >= 0 ? st.run.slots[selSlot] : null));
+    const slotAnims = st.slotAnim || null;
+
     for (let i = 0; i < TD.TD_SLOTS.length; i++) {
       const [c, r] = TD.TD_SLOTS[i];
       const pt = cellCenter(lay, c, r);
       const h = st.run.slots[i];
-      const pad = 3;
+      const pad = 2.5;
       const bx = lay.offX + c * cell + pad;
       const by = lay.offY + r * cell + pad;
       const bw = cell - pad * 2;
@@ -182,125 +491,147 @@
       const isMergeMatch = activeHero && h && i !== st.dragSlot && i !== selSlot && h.troopId === activeHero.troopId && h.tier === activeHero.tier && h.tier < 4;
       const isHover = st.hoverSlot === i;
 
-      // Pedestal / Rarity Frame
-      roundRect(ctx, bx, by, bw, bw, 9);
+      // Pedestal / Unmistakable Rarity Frame
+      roundRect(ctx, bx, by, bw, bw, 10);
       if (h && i !== st.dragSlot) {
         const td = TD.TD_TIERS[h.tier];
-        ctx.fillStyle = td.bg;
+        // Rich tier-gradient backing
+        const tGrad = ctx.createLinearGradient(bx, by, bx, by + bw);
+        if (h.tier === 1) { tGrad.addColorStop(0, 'rgba(56, 189, 248, 0.24)'); tGrad.addColorStop(1, 'rgba(12, 34, 64, 0.92)'); }
+        else if (h.tier === 2) { tGrad.addColorStop(0, 'rgba(192, 132, 252, 0.30)'); tGrad.addColorStop(1, 'rgba(42, 18, 72, 0.94)'); }
+        else if (h.tier === 3) { tGrad.addColorStop(0, 'rgba(255, 212, 71, 0.34)'); tGrad.addColorStop(1, 'rgba(72, 42, 10, 0.95)'); }
+        else { tGrad.addColorStop(0, 'rgba(255, 77, 109, 0.44)'); tGrad.addColorStop(1, 'rgba(76, 12, 28, 0.96)'); }
+        ctx.fillStyle = tGrad;
         ctx.fill();
-        if (h.tier >= 3 || isMergeMatch) {
-          ctx.save();
+
+        ctx.save();
+        if (h.tier >= 2 || isMergeMatch) {
           ctx.shadowColor = isMergeMatch ? '#4ade80' : td.glow;
-          ctx.shadowBlur = h.tier === 4 ? (12 + Math.sin(now * 5) * 4) : 8;
-          ctx.strokeStyle = isMergeMatch ? '#4ade80' : td.color;
-          ctx.lineWidth = isMergeMatch ? 3 : (h.tier === 4 ? 3 : 2.2);
-          ctx.stroke();
-          ctx.restore();
-        } else {
-          ctx.strokeStyle = td.color;
-          ctx.lineWidth = 2;
+          ctx.shadowBlur = h.tier === 4 ? (14 + Math.sin(now * 6) * 4) : (h.tier === 3 ? 10 : 6);
+        }
+        ctx.strokeStyle = isMergeMatch ? '#4ade80' : td.color;
+        ctx.lineWidth = isMergeMatch ? 3.2 : (h.tier === 4 ? 3.2 : (h.tier === 3 ? 2.6 : (h.tier === 2 ? 2.2 : 1.9)));
+        ctx.stroke();
+        ctx.restore();
+
+        // Tier-specific ornamental corner trim (makes T1 / T2 / T3 / T4 unmistakable!)
+        if (h.tier === 2) {
+          ctx.fillStyle = '#e879f9';
+          ctx.fillRect(bx + 3, by + 3, 4, 4);
+          ctx.fillRect(bx + bw - 7, by + bw - 7, 4, 4);
+        } else if (h.tier === 3) {
+          ctx.fillStyle = '#fef08a';
+          const cr = 3.2;
+          ctx.fillRect(bx + 2, by + 2, cr, cr);
+          ctx.fillRect(bx + bw - 2 - cr, by + 2, cr, cr);
+          ctx.fillRect(bx + 2, by + bw - 2 - cr, cr, cr);
+          ctx.fillRect(bx + bw - 2 - cr, by + bw - 2 - cr, cr, cr);
+        } else if (h.tier === 4) {
+          // Mythic inner gold hairline border
+          roundRect(ctx, bx + 2.5, by + 2.5, bw - 5, bw - 5, 8);
+          ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+          ctx.lineWidth = 1.2;
           ctx.stroke();
         }
       } else {
-        ctx.fillStyle = isHover ? 'rgba(56,189,248,0.28)' : 'rgba(20, 32, 60, 0.78)';
+        // Sculpted empty obsidian pedestal
+        ctx.fillStyle = isHover ? 'rgba(56, 189, 248, 0.30)' : 'rgba(15, 25, 48, 0.84)';
         ctx.fill();
-        ctx.strokeStyle = isHover ? '#67e8f9' : 'rgba(125, 175, 255, 0.28)';
-        ctx.lineWidth = isHover ? 2 : 1.2;
+        ctx.strokeStyle = isHover ? '#67e8f9' : 'rgba(125, 175, 255, 0.24)';
+        ctx.lineWidth = isHover ? 2.2 : 1.2;
         ctx.stroke();
+        // Subtle inner runic socket
+        ctx.strokeStyle = 'rgba(125, 175, 255, 0.12)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, bw * 0.26, 0, Math.PI * 2); ctx.stroke();
       }
 
       if (selSlot === i) {
-        roundRect(ctx, bx - 2, by - 2, bw + 4, bw + 4, 10);
+        roundRect(ctx, bx - 2, by - 2, bw + 4, bw + 4, 11);
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
       }
 
-      // Draw Hero sprite inside frame
+      // Draw Retina Hero Sprite inside frame with idle bob, attack lunge & tier upgrades!
       if (h && i !== st.dragSlot) {
         const td = TD.TD_TIERS[h.tier];
-        A.drawTroopSprite(ctx, h.troopId, pt.x, pt.y + 3, cell * 0.34, { star: 0 });
-        // Clear color tier gem dot in top-left & power-up count in top-right
+        const anim = slotAnims && slotAnims[i];
+        A.drawTroopSprite(ctx, h.troopId, pt.x, pt.y + 2, cell * 0.39, {
+          star: 0,
+          tier: h.tier,
+          now,
+          phase: i * 0.87,
+          atkAnim: anim ? anim.t : 0,
+          atkDx: anim ? anim.dx : 0,
+          atkDy: anim ? anim.dy : 0,
+          castFlash: (anim && anim.ability && anim.t > 0.5) ? 1 : 0
+        });
+
+        // Clear tier gem pill in top-left
+        ctx.fillStyle = '#090d1a';
+        ctx.beginPath(); ctx.arc(bx + 7.5, by + 7.5, 5.2, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = td.color;
-        ctx.beginPath(); ctx.arc(bx + 7, by + 7, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx + 7.5, by + 7.5, 3.8, 0, Math.PI * 2); ctx.fill();
+
         const puN = (st.run.powerUps[h.troopId] || []).length;
         if (puN > 0) {
           ctx.font = '900 10px system-ui'; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+          ctx.fillStyle = '#090d1a'; ctx.fillText('+' + puN, bx + bw - 2, by + 3);
           ctx.fillStyle = '#fef08a'; ctx.fillText('+' + puN, bx + bw - 3, by + 2);
         }
         if (isMergeMatch) {
-          ctx.font = '900 9px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-          ctx.fillStyle = '#4ade80'; ctx.fillText('MERGE', pt.x, by + bw - 1);
+          ctx.fillStyle = 'rgba(5, 46, 22, 0.86)';
+          roundRect(ctx, bx + 4, by + bw - 13, bw - 8, 12, 4); ctx.fill();
+          ctx.font = '900 9px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#4ade80'; ctx.fillText('MERGE', pt.x, by + bw - 7);
         }
       }
     }
 
-    // Draw Enemies
+    // 6. Draw Clean Generic Enemies + Imposing Bosses
     const enemies = st.enemies || [];
     let activeBoss = null;
     for (const e of enemies) {
       if (!e.alive) continue;
       if (e.isBoss) activeBoss = e;
       const pt = cellCenter(lay, e.x, e.y);
-      const rad = e.isBoss ? cell * 0.40 : (e.mini ? cell * 0.19 : cell * 0.27);
+      const rad = e.isBoss ? cell * 0.40 : (e.mini ? cell * 0.18 : cell * 0.25);
       ctx.save();
-      if (e.flying) {
-        ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.beginPath(); ctx.ellipse(pt.x, pt.y + rad * 0.9, rad * 0.7, rad * 0.3, 0, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.fillStyle = e.color;
-      ctx.strokeStyle = e.stunT > 0 ? '#67e8f9' : (e.burnT > 0 ? '#ff7b47' : '#0b1020');
-      ctx.lineWidth = e.isBoss ? 3 : 1.8;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y - (e.flying ? 5 : 0), rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-      if (e.shield > 0) {
-        ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(pt.x, pt.y - (e.flying ? 5 : 0), rad + 3, 0, Math.PI * 2); ctx.stroke();
-      }
-
-      ctx.font = `900 ${Math.max(10, Math.round(rad * 1.05))}px system-ui`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#0b1020';
-      ctx.fillText(e.icon, pt.x, pt.y - (e.flying ? 5 : 0));
-
-      // HP bar
-      const bw = rad * 2.2, bh = 4;
-      const hx = pt.x - bw / 2, hy = pt.y - rad - 8;
-      ctx.fillStyle = 'rgba(6,10,20,0.85)';
-      ctx.fillRect(hx - 1, hy - 1, bw + 2, bh + 2);
-      ctx.fillStyle = e.isBoss ? '#ff4d6d' : '#ef4444';
-      ctx.fillRect(hx, hy, bw * Math.max(0, e.hp / e.maxHp), bh);
-      if (e.shield > 0 && e.maxShield > 0) {
-        ctx.fillStyle = '#67e8f9';
-        ctx.fillRect(hx, hy - 2.5, bw * Math.max(0, e.shield / e.maxShield), 2);
-      }
+      drawCleanEnemy(ctx, e, pt, rad, now);
       ctx.restore();
     }
 
-    // Boss HP Bar across top of arena
+    // 7. Boss HP Bar across top of arena
     if (activeBoss) {
-      const bw = width - 36, bh = 16, bx = 18, by = 8;
+      const bw = width - 32, bh = 18, bx = 16, by = 8;
       ctx.save();
-      roundRect(ctx, bx, by, bw, bh, 8);
-      ctx.fillStyle = 'rgba(11,16,32,0.88)'; ctx.fill();
-      ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 1.6; ctx.stroke();
-      roundRect(ctx, bx + 2, by + 2, (bw - 4) * Math.max(0, activeBoss.hp / activeBoss.maxHp), bh - 4, 6);
-      ctx.fillStyle = '#ff4d6d'; ctx.fill();
+      roundRect(ctx, bx, by, bw, bh, 9);
+      ctx.fillStyle = 'rgba(11, 16, 32, 0.92)'; ctx.fill();
+      ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 1.8; ctx.stroke();
+      const frac = Math.max(0, activeBoss.hp / activeBoss.maxHp);
+      if (frac > 0) {
+        roundRect(ctx, bx + 2, by + 2, Math.max(8, (bw - 4) * frac), bh - 4, 7);
+        const hpG = ctx.createLinearGradient(bx, by, bx + bw, by);
+        hpG.addColorStop(0, '#e11d48');
+        hpG.addColorStop(1, '#fb7185');
+        ctx.fillStyle = hpG; ctx.fill();
+      }
       ctx.font = '900 11px system-ui'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(`👑 ${activeBoss.bossName}  ${Math.ceil(activeBoss.hp)} / ${activeBoss.maxHp}`, width / 2, by + bh / 2);
       ctx.restore();
     }
 
-    // Drag ghost
+    // 8. Drag Ghost
     if (st.dragGhost) {
       const td = TD.TD_TIERS[st.dragGhost.tier];
       ctx.save();
-      ctx.shadowColor = td.glow; ctx.shadowBlur = 12;
-      roundRect(ctx, st.dragGhost.x - cell * 0.44, st.dragGhost.y - cell * 0.44, cell * 0.88, cell * 0.88, 10);
+      ctx.shadowColor = td.glow; ctx.shadowBlur = 14;
+      roundRect(ctx, st.dragGhost.x - cell * 0.46, st.dragGhost.y - cell * 0.46, cell * 0.92, cell * 0.92, 11);
       ctx.fillStyle = td.bg; ctx.fill();
-      ctx.strokeStyle = td.color; ctx.lineWidth = 2.6; ctx.stroke();
+      ctx.strokeStyle = td.color; ctx.lineWidth = 2.8; ctx.stroke();
       ctx.restore();
-      A.drawTroopSprite(ctx, st.dragGhost.troopId, st.dragGhost.x, st.dragGhost.y + 3, cell * 0.36, { star: 0 });
+      A.drawTroopSprite(ctx, st.dragGhost.troopId, st.dragGhost.x, st.dragGhost.y + 2, cell * 0.41, { star: 0, tier: st.dragGhost.tier, now });
     }
   }
 
