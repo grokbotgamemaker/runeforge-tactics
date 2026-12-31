@@ -279,6 +279,46 @@
     background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid transparent;
   }
   .tpill.hit { background: rgba(255, 212, 71, 0.2); color: #fef08a; border-color: var(--gold); font-weight: 800; }
+
+  /* v1.2 Retina Hero Portraits & Polished Frames */
+  .hport {
+    display: inline-block; flex: 0 0 auto; position: relative;
+    border-radius: 12px;
+    background-image: url('./assets/heroes_atlas.webp');
+    background-size: 700% 300%;
+    background-repeat: no-repeat;
+    background-color: rgba(11, 18, 38, 0.92);
+    border: 2px solid rgba(125, 195, 255, 0.45);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.14);
+    vertical-align: middle;
+  }
+  .hport-t1 { border-color: #38bdf8; background-color: rgba(12, 42, 74, 0.95); box-shadow: 0 0 10px rgba(56,189,248,0.35); }
+  .hport-t2 { border-color: #c084fc; background-color: rgba(44, 18, 76, 0.95); box-shadow: 0 0 12px rgba(192,132,252,0.45); }
+  .hport-t3 { border-color: #ffd447; background-color: rgba(74, 44, 10, 0.95); box-shadow: 0 0 14px rgba(255,212,71,0.55); }
+  .hport-t4 {
+    border-color: #ff4d6d;
+    background-color: rgba(84, 12, 30, 0.96);
+    box-shadow: 0 0 18px rgba(255,77,109,0.75), inset 0 0 0 1.5px rgba(254,240,138,0.75);
+  }
+  .hport-locked { filter: grayscale(0.85) brightness(0.62); border-color: rgba(148, 163, 184, 0.3); }
+  .hport-crown {
+    position: absolute; top: -7px; right: -5px; font-size: 13px; line-height: 1;
+    filter: drop-shadow(0 1px 3px rgba(0,0,0,0.9)); pointer-events: none;
+  }
+  .hero-row { display: flex; align-items: center; gap: 10px; }
+  .hero-row-info { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .menu-heroes {
+    display: flex; justify-content: center; gap: 6px; margin: 2px 0 4px;
+  }
+  .banner {
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  .sel-name {
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .arena-wrap {
+    box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
 </style>
 </head>
 <body>
@@ -287,6 +327,7 @@
   <div class="menu-card">
     <h1 class="menu-logo">⚒️ RUNEFORGE<br>TACTICS</h1>
     <p class="menu-sub">Long-Run Skyforge Merge Auto-Battler</p>
+    <div class="menu-heroes" id="menuHeroes"></div>
     <div class="menu-stats">
       <div class="menu-stat"><b id="mBest">0</b><span>TD Wave</span></div>
       <div class="menu-stat"><b id="mShards">0</b><span>💎 Shards</span></div>
@@ -301,7 +342,7 @@
       <button id="btnMeta" class="gold">⚒️ Meta Forge</button>
       <button id="btnHow">❓ How to Play</button>
     </div>
-    <div class="menu-ver" id="mVer">RuneForge Tactics v1.0 · Offline Ready</div>
+    <div class="menu-ver" id="mVer">RuneForge Tactics v1.2 · Offline Ready</div>
   </div>
 </div>
 

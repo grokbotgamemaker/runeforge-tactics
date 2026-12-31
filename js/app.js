@@ -119,6 +119,17 @@
     $('mShards').textContent = m.shards || 0;
     $('mRuns').textContent = `${unCount}/${D.TROOPS.length}`;
     $('mVer').textContent = `RuneForge Tactics ${D.VERSION} · Offline Ready`;
+    const mh = $('menuHeroes');
+    if (mh) {
+      const showcase = [
+        { id: 'bramble_guard', t: 1 },
+        { id: 'rime_archer', t: 2 },
+        { id: 'sunflare_lancer', t: 3 },
+        { id: 'aegis_templar', t: 3 },
+        { id: 'cinder_colossus', t: 4 }
+      ];
+      mh.innerHTML = showcase.map(x => A.heroPortraitHTML(x.id, 54, { tier: x.t })).join('');
+    }
 
     const savedTd = (() => { try { const r = localStorage.getItem(D.STORAGE_PREFIX + 'td_run'); return r ? JSON.parse(r) : null; } catch(e){ return null; } })();
     const btnTdC = $('btnTdContinue');
@@ -302,7 +313,7 @@
     if (!found) { selectedUid = null; bar.classList.add('hidden'); return; }
     const u = found.unit;
     const tr = D.TROOP_MAP[u.troopId];
-    $('selName').textContent = `${'★'.repeat(u.star)} ${tr.name} (${tr.traits.map(t => D.TRAITS[t].icon).join('')})`;
+    $('selName').innerHTML = A.heroPortraitHTML(u.troopId, 28, { tier: Math.min(4, u.star + 1) }) + `<span>${'★'.repeat(u.star)} ${tr.name}</span>`;
     $('btnSelSell').textContent = `Sell +${S.sellValue(u)}⚡`;
     const eqBtn = $('btnSelEquip');
     if (run.itemBag.length > 0 && (u.items?.length || 0) < 3) {
@@ -592,8 +603,13 @@
       : '<span style="color:var(--muted);font-size:12px">No relics equipped</span>';
     const html = `
       <div class="card-row active">
-        <div class="row-top"><b>${unit.isBoss ? '👑 ' + unit.bossName : tr.name} (${'★'.repeat(unit.star)})</b><span>${tr.cost}⚡ · ${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
-        <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join('  ·  ')}</div>
+        <div class="hero-row">
+          ${A.heroPortraitHTML(unit.troopId, 66, { tier: unit.isBoss ? 4 : Math.min(4, unit.star + 1) })}
+          <div class="hero-row-info">
+            <div class="row-top"><b>${unit.isBoss ? '👑 ' + unit.bossName : tr.name} (${'★'.repeat(unit.star)})</b><span>${tr.cost}⚡ · ${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}</span></div>
+            <div style="font-size:12px;color:var(--cyan)">${tr.traits.map(t => D.TRAITS[t].icon + ' ' + D.TRAITS[t].name).join('  ·  ')}</div>
+          </div>
+        </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px;font-size:12px">
           <div>❤️ HP: <b>${Math.round(tr.hp * sm.hp)}</b></div>
           <div>⚔️ ATK: <b>${Math.round(tr.atk * sm.atk)}</b></div>
