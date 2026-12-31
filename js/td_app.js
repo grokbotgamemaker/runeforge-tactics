@@ -42,7 +42,11 @@
       const raw = localStorage.getItem(KEY_META);
       const base = S.defaultMeta();
       const m = raw ? Object.assign(base, JSON.parse(raw), { upgrades: Object.assign(base.upgrades, JSON.parse(raw).upgrades || {}) }) : base;
-      return TS.ensureTdMeta(m);
+      const hadV16 = !!(m && m.v16);
+      const out = TS.ensureTdMeta(m);
+      // Persist one-time migrations (e.g. v1.6 tutorial flag) so they are not recomputed later
+      if (raw && !hadV16) { try { localStorage.setItem(KEY_META, JSON.stringify(out)); } catch (e) {} }
+      return out;
     } catch (e) { return TS.ensureTdMeta(S.defaultMeta()); }
   }
   function saveMeta(m) {
@@ -141,6 +145,8 @@
     tdRun = TS.createTdRun(m, customLoadout || m.loadout, null, { levelId: levelId || null });
     saveTdRun();
     enterTd();
+    startTutorialIfNeeded();
+    renderTdUI();
   }
 
   function continueTdRun() {
@@ -170,6 +176,8 @@
     resizeTd();
     renderTdUI();
     if (tdRun.pendingChoice) openTdChoiceModal();
+    startTutorialIfNeeded();
+    renderTdUI();
   }
 
   function exitToMenu() {
@@ -179,6 +187,80 @@
     tdPhase = 'idle';
     SFX.music && SFX.music('menu');
     window.RFT_APP.showMainMenu();
+  }
+
+
+  // ---- v1.6 progressive disclosure ----
+  function featureOn(name) {
+    const m = getMeta();
+    const cleared = m.levelsCleared || 0;
+    if (name === 'upgrades') return cleared >= 2 || !!(tdRun && tdRun.heroUpgrades && Object.values(tdRun.heroUpgrades).some(v => v > 0));
+    if (name === 'speed') return true;
+    return true;
+  }
+
+  function renderHeroUps() {
+    const box = $('tdHeroUps');
+    if (!box || !tdRun) return;
+    const show = featureOn('upgrades');
+    box.classList.toggle('hidden', !show);
+    if (!show) { box.innerHTML = ''; return; }
+    box.innerHTML = tdRun.loadout.map(id => {
+      const lv = TS.heroUpgradeLevel(tdRun, id);
+      const maxed = lv >= TS.HERO_UPGRADE.max;
+      const cost = TS.getHeroUpgradeCost(tdRun, id);
+      const afford = !maxed && tdRun.sparks >= cost;
+      const nm = D.TROOP_MAP[id].name.split(' ').slice(-1)[0];
+      return `<button class="hero-up${afford ? ' afford' : ''}" data-hu="${id}" ${maxed ? 'disabled' : ''} aria-label="Upgrade ${D.TROOP_MAP[id].name}">
+        <span class="hu-lv">${lv > 0 ? '+' + lv : ''}</span>
+        <span class="hu-port">${A.heroPortraitHTML(id, 38, { tier: 1 })}</span>
+        <span class="hu-name">${nm}</span>
+        <span class="hu-cost">${maxed ? 'MAX' : '⬆ ' + cost + '⚡'}</span>
+      </button>`;
+    }).join('');
+  }
+
+  // ---- v1.6 first-time tutorial (4 steps) ----
+  let tutStep = 0; // 0 = off
+  const TUT = {
+    1: 'Tap <b>Summon</b> to call a hero.',
+    2: 'Tap <b>Summon</b> again to get another hero.',
+    3: 'Drag a hero onto the <b>same hero</b> with the same color to merge them!',
+    4: 'Tap <b>START</b> to begin the wave. Later waves start by themselves.'
+  };
+  function startTutorialIfNeeded() {
+    const m = getMeta();
+    if (m.tutorialDone || !tdRun || tdRun.levelId !== 1) { tutStep = 0; return; }
+    tutStep = tdRun.merges > 0 ? 4 : (tdRun.summons >= 2 ? 3 : (tdRun.summons >= 1 ? 2 : 1));
+    tdRun.tutorialPair = tdRun.summons < 2;
+  }
+  function tutAdvance(ev) {
+    if (!tutStep) return;
+    if (ev === 'summon') {
+      if (tutStep === 1) tutStep = 2;
+      else if (tutStep === 2) tutStep = 3;
+    } else if (ev === 'merge' && tutStep <= 3) tutStep = 4;
+    else if (ev === 'wave' && tutStep === 4) finishTutorial();
+    renderTutorial();
+  }
+  function finishTutorial() {
+    tutStep = 0;
+    const m = getMeta();
+    m.tutorialDone = true;
+    saveMeta(m);
+    if (tdRun) tdRun.tutorialPair = false;
+    renderTutorial();
+  }
+  function renderTutorial() {
+    const el = $('tdTutorial');
+    if (!el) return;
+    ['tdBtnSummon', 'tdBtnWave'].forEach(id => $(id).classList.remove('tut-pulse'));
+    if (!tutStep || !tdRun) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.innerHTML = `<span class="tut-step">${tutStep}/4</span><span class="tut-text">${TUT[tutStep]}</span><button class="tut-skip" id="tutSkip">Skip</button>`;
+    $('tutSkip').onclick = () => { SFX.tap(); finishTutorial(); };
+    if (tutStep <= 2) $('tdBtnSummon').classList.add('tut-pulse');
+    if (tutStep === 4 && tdPhase === 'prep') $('tdBtnWave').classList.add('tut-pulse');
   }
 
   // ---- Render TD UI ----
@@ -195,26 +277,13 @@
     $('tdHudHp').textContent = '❤️ ' + tdRun.hp;
     $('tdHudSparks').textContent = '⚡ ' + tdRun.sparks;
     $('tdBtnSpeed').textContent = tdSpeed + '×';
+    $('tdBtnSpeed').style.display = featureOn('speed') ? '' : 'none';
 
     const wavePreview = TS.generateRunWave(tdRun);
     $('tdWaveTag').textContent = (isBoss ? '👑 ' : '') + wavePreview.name;
 
-    // Active Traits from distinct heroes on the 18-tile grid
-    const tr = S.computeTraits(tdRun.slots.filter(Boolean), []);
-    const sorted = Object.keys(D.TRAITS).filter(id => tr.counts[id] > 0)
-      .sort((a, b) => (tr.active[b] ? 10 : 0) + tr.counts[b] - ((tr.active[a] ? 10 : 0) + tr.counts[a]));
-    // v1.4: keep early play simple — only show traits once one is close to a bonus (2+)
-    const traitsRelevant = sorted.some(id => tr.counts[id] >= 2);
-    $('tdTraitStrip').classList.toggle('hidden', !traitsRelevant);
-    $('tdBtnTraits').classList.toggle('hidden', !traitsRelevant);
-    $('tdTraitStrip').innerHTML = !traitsRelevant ? '' : sorted.map(id => {
-      const def = D.TRAITS[id];
-      const cnt = tr.counts[id];
-      const act = tr.active[id];
-      const cls = act ? (act.need >= 6 ? 'tchip tier3' : (act.need >= 4 ? 'tchip tier2' : 'tchip on')) : 'tchip';
-      const nextNeed = def.thresholds.find(x => x > cnt) || 6;
-      return `<button class="${cls}" data-tdtrait="${id}">${def.icon} ${cnt}/${act ? act.need : nextNeed}</button>`;
-    }).join('');
+    // v1.6: team bonuses stay under the hood; no trait strip on the board.
+    $('tdWaveTag').textContent = (isBoss ? '👑 ' : '') + wavePreview.name;
 
     // Bottom Controls
     const sCost = TS.getSummonCost(tdRun);
@@ -223,30 +292,18 @@
     sBtn.innerHTML = `<span>Summon</span><span style="color:var(--gold)">${sCost}⚡</span>`;
     sBtn.disabled = openCount === 0 || tdRun.sparks < sCost;
 
-    const minPuCost = tdRun.powerUpOffer
-      ? Math.min(...tdRun.powerUpOffer.filter(o => !o.bought).map(o => TS.getPowerUpCost(tdRun, o.troopId)))
-      : 15;
-    const puBtn = $('tdBtnPowerUp');
-    puBtn.innerHTML = `<span>⚡ Power-Up</span><span style="color:var(--gold)">${Number.isFinite(minPuCost) ? minPuCost + '⚡' : ''}</span>`;
-
-    const odBtn = $('tdBtnOdds');
-    if (tdRun.summonOddsLv >= 5) {
-      odBtn.textContent = 'Odds MAX';
-      odBtn.disabled = true;
-    } else {
-      const oc = TD.SUMMON_ODDS[tdRun.summonOddsLv].cost;
-      odBtn.innerHTML = `<span>Odds Lv${tdRun.summonOddsLv}</span><span style="color:var(--gold)">${oc}⚡</span>`;
-      odBtn.disabled = tdRun.sparks < oc;
-    }
+    renderHeroUps();
 
     const wBtn = $('tdBtnWave');
     if (tdPhase === 'wave') {
-      wBtn.textContent = tdRun.autoWave ? '🔄 Auto ON' : '⚔️ Wave Live';
+      wBtn.textContent = tdRun.autoWave ? '🔄 Auto' : '▶ Next';
       wBtn.className = tdRun.autoWave ? 'green' : '';
+      wBtn.title = tdRun.autoWave ? 'Auto: next wave starts by itself. Tap to turn off.' : 'Tap to turn Auto back on.';
     } else {
-      wBtn.textContent = isBoss ? '👑 BOSS WAVE' : '▶ START WAVE';
+      wBtn.textContent = isBoss ? '👑 BOSS' : '▶ START';
       wBtn.className = 'primary';
     }
+    renderTutorial();
 
     renderTdSelBar();
   }
@@ -355,7 +412,7 @@
     const pus = tdRun.powerUps[h.troopId] || [];
     const puHtml = pus.length
       ? pus.map(p => `<span class="tpill hit">${p.icon} ${p.name}</span>`).join('')
-      : '<span style="color:var(--muted);font-size:12px">No Power-Ups yet — buy via ⚡ Power-Up or merge to Red!</span>';
+      : '<span style="color:var(--muted);font-size:12px">Tap this hero\'s picture at the bottom to upgrade it.</span>';
     const tierBar = [1, 2, 3, 4, 5, 6, 7].map(t => {
       const def = TD.TD_TIERS[t];
       return `<span class="tpill" style="border-color:${def.color};color:${def.color};${h.tier === t ? 'background:' + def.bg + ';font-weight:900' : 'opacity:.6'}">${def.short} ×${def.dmgMult}</span>`;
@@ -383,7 +440,9 @@
         <div class="tier-pills">${tierBar}</div>
       </div>
       <div class="card-row">
-        <b>Owned Power-Ups for ${tr.name} (${pus.length})</b>
+        <b>⬆ Upgrades for ${tr.name}: Lv${TS.heroUpgradeLevel(tdRun, h.troopId)}</b>
+        <span style="color:var(--muted);font-size:12px">Each upgrade level gives all ${tr.name}s +${Math.round(TS.HERO_UPGRADE.dmg * 100)}% damage and +${Math.round(TS.HERO_UPGRADE.aspd * 100)}% attack speed.</span>
+        ${pus.length ? `<b>Older Power-Ups (${pus.length})</b>` : ''}
         <div class="tier-pills">${puHtml}</div>
       </div>
     `;
@@ -733,18 +792,24 @@
     showTdBanner(`Summoned ${td.short} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.hero.tier);
     saveTdRun();
     renderTdUI();
+    tutAdvance('summon');
   });
 
-  $('tdBtnPowerUp').addEventListener('click', () => { SFX.tap(); openPowerUpShopModal(); });
-
-  $('tdBtnOdds').addEventListener('click', () => {
-    const res = TS.upgradeSummonOdds(tdRun);
-    if (res.ok) {
-      SFX.levelUp();
-      showTdBanner(`Summon Odds Lv${res.level}: ${TD.SUMMON_ODDS[res.level].label}`, 1600);
-      saveTdRun();
-      renderTdUI();
+  $('tdHeroUps').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hu]');
+    if (!b || !tdRun || tdRun.over) return;
+    const id = b.dataset.hu;
+    const res = TS.buyHeroUpgrade(tdRun, id);
+    if (!res.ok) {
+      if (res.reason === 'sparks') showTdBanner(`Need ${TS.getHeroUpgradeCost(tdRun, id)}⚡ to upgrade ${D.TROOP_MAP[id].name}`, 1100);
+      return;
     }
+    SFX.levelUp();
+    showTdBanner(`${D.TROOP_MAP[id].name} Lv${res.level}! +${Math.round(TS.HERO_UPGRADE.dmg * 100)}% damage`, 1100, id, 1);
+    saveTdRun();
+    renderTdUI();
+    const nb = $('tdHeroUps').querySelector(`[data-hu="${id}"]`);
+    if (nb) nb.classList.add('bump');
   });
 
   $('tdBtnWave').addEventListener('click', () => {
@@ -756,6 +821,7 @@
       return;
     }
     startNextWave();
+    tutAdvance('wave');
   });
 
   function startNextWave() {
@@ -767,6 +833,7 @@
     const wData = TS.generateRunWave(tdRun);
     waveSim = new TS.TdWaveSim(tdRun, wData);
     tdPhase = 'wave';
+    clearTimeout(autoWaveTimer);
     saveTdRun();
     SFX.tap();
     if (wData.isBoss) { showBossMoment('intro', wData.name); SFX.bossIntro && SFX.bossIntro(); }
@@ -780,8 +847,8 @@
     $('tdBtnSpeed').textContent = tdSpeed + '×';
   });
   $('tdBtnPause').addEventListener('click', () => { SFX.tap(); openTdPauseModal(); });
-  $('tdBtnTraits').addEventListener('click', () => { SFX.tap(); openTdTraitsModal(); });
-  $('tdTraitStrip').addEventListener('click', (e) => {
+  if ($('tdBtnTraits')) $('tdBtnTraits').addEventListener('click', () => { SFX.tap(); openTdTraitsModal(); });
+  if ($('tdTraitStrip')) $('tdTraitStrip').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tdtrait]');
     if (b) { SFX.tap(); openTdTraitsModal(b.dataset.tdtrait); }
   });
@@ -817,14 +884,15 @@
   function handleMergeOrMoveResult(res) {
     if (!res.ok) return;
     if (res.action === 'merge') {
-      if (res.newTier >= 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE POWER-UP!`, 2300, res.hero.troopId, 4); }
-      else if (res.newTier > 4) { SFX.merge3(); showTdBanner(`${TD.TD_TIERS[res.newTier].name.toUpperCase()} ${D.TROOP_MAP[res.hero.troopId].name}!${res.redReward ? ' FREE POWER-UP!' : ''}`, 2000, res.hero.troopId, res.newTier); }
+      if (res.newTier >= 4) { SFX.merge3(); showTdBanner(`🔴 RED ${D.TROOP_MAP[res.hero.troopId].name}! FREE UPGRADE!`, 2300, res.hero.troopId, 4); }
+      else if (res.newTier > 4) { SFX.merge3(); showTdBanner(`${TD.TD_TIERS[res.newTier].name.toUpperCase()} ${D.TROOP_MAP[res.hero.troopId].name}!${res.redReward ? ' FREE UPGRADE!' : ''}`, 2000, res.hero.troopId, res.newTier); }
       else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.newTier); }
       if (tdLayout) vfx.spawnMerge(tdLayout, res.slotIdx, res.newTier);
       if (SFX.mergeFx) SFX.mergeFx(res.newTier);
       mergeZoom();
       checkAndCelebrateUnlocks();
       if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
+      tutAdvance('merge');
     } else {
       SFX.tap();
     }
@@ -889,6 +957,7 @@
 
   // ---- Main Loop ----
   let bossFinale = false;
+  let autoWaveTimer = null;
   let lastT = performance.now();
   function tdLoop(ts) {
     const dt = Math.min(0.05, (ts - lastT) / 1000);
@@ -966,7 +1035,14 @@
           renderTdUI();
           checkAndCelebrateUnlocks();
           if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
-          else if (tdRun.autoWave && !tdRun.pendingChoice && !unlockQueue.length) startNextWave();
+          else if (tdRun.autoWave && !tdRun.pendingChoice && !unlockQueue.length && !(tutStep && tutStep < 4)) {
+            // v1.6: short breather so players can summon and merge before the next wave rolls in
+            const runAtSchedule = tdRun;
+            clearTimeout(autoWaveTimer);
+            autoWaveTimer = setTimeout(() => {
+              if (tdRun === runAtSchedule && tdPhase === 'prep' && tdRun.autoWave && !tdRun.over && !tdRun.pendingChoice && !unlockQueue.length) startNextWave();
+            }, 4000);
+          }
         }
       }
     }

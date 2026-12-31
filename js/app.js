@@ -115,7 +115,7 @@
     elMenu.classList.remove('hidden');
     const m = window.RFT_TD_SIM ? window.RFT_TD_SIM.ensureTdMeta(meta) : meta;
     const unCount = D.TROOPS.filter(t => window.RFT_TD_SIM ? window.RFT_TD_SIM.isHeroUnlocked(t.id, m) : true).length;
-    $('mBest').textContent = m.tdBestWave || 0;
+    $('mBest').textContent = Object.values(m.levelStars || {}).reduce((a, b) => a + (b || 0), 0);
     $('mShards').textContent = m.shards || 0;
     $('mRuns').textContent = `${unCount}/${D.TROOPS.length}`;
     $('mVer').textContent = `RuneForge Tactics ${D.VERSION} · Offline Ready`;
@@ -148,6 +148,13 @@
     } else {
       btnC.style.display = 'none';
     }
+    // v1.6 progressive disclosure: Heroes once a 6th hero is unlocked, Upgrades once shards can be spent.
+    const cleared = m.levelsCleared || 0;
+    const rosterBtn = $('btnRoster');
+    if (rosterBtn) rosterBtn.style.display = cleared >= 3 ? '' : 'none';
+    const metaBtn = $('btnMeta');
+    if (metaBtn) metaBtn.style.display = (cleared >= 1 || (m.shards || 0) > 0) ? '' : 'none';
+    if (saved && !saved.over) { const eb = $('extrasBox'); if (eb) eb.classList.remove('hidden'); }
   }
 
   function startNewRun() {
@@ -453,7 +460,13 @@
   $('btnContinue').addEventListener('click', continueRun);
   $('btnMeta').addEventListener('click', () => { SFX.tap(); openMetaModal(); });
   $('btnHow').addEventListener('click', () => { SFX.tap(); openHowModal(); });
-  $('btnTdNew').addEventListener('click', () => { SFX.tap(); window.RFT_TD_APP.openRosterLoadoutModal(true); });
+  $('btnTdNew').addEventListener('click', () => { SFX.tap(); window.RFT_TD_APP.openLevelSelect(); });
+  $('btnExtras').addEventListener('click', () => {
+    SFX.tap();
+    const eb = $('extrasBox');
+    eb.classList.toggle('hidden');
+    $('btnExtras').textContent = eb.classList.contains('hidden') ? 'Extras ▾' : 'Extras ▴';
+  });
   $('btnTdContinue').addEventListener('click', () => { window.RFT_TD_APP.continueTdRun(); });
   $('btnRoster').addEventListener('click', () => { SFX.tap(); window.RFT_TD_APP.openRosterLoadoutModal(false); });
 
@@ -728,18 +741,27 @@
   function openHowModal() {
     const html = `
       <div class="card-row"><b>⚔️ Merge &amp; Deploy</b><span>Buy troops with <b>Sparks (⚡)</b>. Drag or tap to place them on your bottom 4 hex rows. Collect <b>3 copies</b> to merge into a <b>2★</b>, and 3 two-stars into a <b>3★</b> powerhouse!</span></div>
-      <div class="card-row"><b>🧩 Team Bonuses</b><span>Heroes belong to one of 3 teams. <b>🗡️ Fighters</b>: 2 different Fighters give Fighters +15% damage, all 3 give +30%. <b>🏹 Shooters</b>: both Shooters attack +20% faster. <b>✨ Magic</b>: 2 different Magic heroes give +12% damage, 4 or more give +25%.</span></div>
+      <div class="card-row"><b>🧩 Team Bonuses</b><span>Heroes belong to one of 3 teams. <b>🗡️ Fighters</b>: 2 different Fighters give Fighters +25% damage, all 3 give +45%. <b>🏹 Shooters</b>: both Shooters attack +35% faster. <b>✨ Magic</b>: 2 different Magic heroes give +22% damage, 4 or more give +40%.</span></div>
       <div class="card-row"><b>💰 Economy &amp; Comebacks</b><span>Save Sparks for <b>+1 Interest per 10⚡</b> (up to +5). Win or loss streaks pay up to +3⚡, and losing a round gives a <b>free reroll</b>! Buy XP (4⚡) to raise your board size up to 10.</span></div>
       <div class="card-row"><b>👑 50-Round Campaign + Endless</b><span>Face coherent AI trait teams and a <b>Boss every 10 rounds</b> (beating a Boss heals +15 HP and drops a Relic!). Pick Runic Augments and Skyforge Drafts along the way, then push into Endless Mode past Round 50.</span></div>
     `;
     const TDG = window.RFT_TD_DATA;
     const heroLines = TDG ? D.TROOPS.map(t => { const r = TDG.heroRole(t.id); const u = TDG.HERO_UNLOCKS[t.id]; return `${r.icon} <b>${t.name}</b> (${r.name}): ${r.desc} <i>${u.kind === 'starter' ? 'Starter' : u.label}</i>`; }).join('<br>') : '';
     const rolesGuide = `<div class="card-row active"><b>🦸 12 Heroes, 12 Jobs</b><span>Every hero does one thing:<br>${heroLines}<br>Pick 5 heroes for your summon pool. Tap a hero to see its range ring.</span></div>
-      <div class="card-row"><b>🧩 Team Bonuses</b><span>🗡️ <b>Fighters</b> (Forge Squire, Bramble Guard, Cinder Assassin): 2 different = +15% damage, all 3 = +30%.<br>🏹 <b>Shooters</b> (Rime Archer, Tempest Sniper): both = attack +20% faster.<br>✨ <b>Magic</b> (the other 7 heroes): 2 different = +12% damage, 4 or more = +25%.</span></div>
+      <div class="card-row"><b>🧩 Team Bonuses</b><span>🗡️ <b>Fighters</b> (Forge Squire, Bramble Guard, Cinder Assassin): 2 different = +25% damage, all 3 = +45%.<br>🏹 <b>Shooters</b> (Rime Archer, Tempest Sniper): both = attack +35% faster.<br>✨ <b>Magic</b> (the other 7 heroes): 2 different = +22% damage, 4 or more = +40%.</span></div>
       <div class="card-row"><b>🗺️ Levels</b><span>Pick a level on the map. Each level has a set number of waves and a <b>boss</b> at the end. Beat a level to unlock the next one, and replay levels to earn more 💎. Earn up to 3 ★: beat it, take no castle damage, and finish fast. <b>Endless Mode</b> unlocks after Level 6.</span></div>
       <div class="card-row"><b>🔀 Merge or Stack?</b><span>Drag two matching heroes together to <b>merge</b> them into a stronger one. Merges go past Red: <b style="color:#ff4d6d">Red</b> → <b style="color:#5eead4">Prismatic</b> → <b style="color:#f0f9ff">Celestial</b> → <b style="color:#fde68a">Ascended</b>. Red and Celestial give a <b>FREE Power-Up</b>! High tiers get more range, crit and punch through armor.<br>Or <b>keep copies</b> (stack): more heroes cover more of the path and hit more enemies, and each extra copy of the same hero gives that hero <b>+12% damage</b> (Squad bonus, up to +48%).<br>🚩 <b>Rally</b>: have 9 or more heroes on the board, with at least one Gold or higher, and all your heroes deal <b>+15% damage</b>.<br>Many small enemies? Stacking helps. Big armored bosses? High-tier heroes help. When you select a hero that can merge, the preview shows what you gain and lose.</span></div>`;
     const tdGuide = `<div class="card-row active"><b>🛡️ Forge Defense (Merge TD)</b><span>Summon heroes onto the 18 tiles along the path. Drag or tap <b>2 matching heroes</b> to merge: <b style="color:#67e8f9">Light Blue</b> → <b style="color:#c084fc">Purple</b> → <b style="color:#ffd447">Gold</b> → <b style="color:#ff4d6d">Red</b>! Reaching <b>Red</b> grants a <b>FREE Hero Power-Up</b>. Spend Sparks on summoning heroes OR buying stackable <b>⚡ Hero Power-Ups</b>!</span></div>`;
-    openModal('How to Play', rolesGuide + tdGuide + html);
+    const simple = `<div class="card-row active"><b>🛡️ How to Play</b><span style="font-size:15px;line-height:1.6">
+        <b>1.</b> Tap <b>Summon</b> to call a hero. ⚡<br>
+        <b>2.</b> Drag a hero onto the <b>same hero of the same color</b> to merge. It becomes the next color and gets much stronger!<br>
+        <b>3.</b> Tap a <b>hero picture</b> at the bottom to upgrade every copy of that hero.<br>
+        <b>4.</b> Tap <b>START</b>. After that, waves start by themselves.<br>
+        Beat the boss at the end to win 💎 shards and ★ stars.</span></div>
+      <div class="card-row"><b>🎨 Merge colors</b><span><b style="color:#67e8f9">Blue</b> → <b style="color:#c084fc">Purple</b> → <b style="color:#ffd447">Gold</b> → <b style="color:#ff4d6d">Red</b> → <b style="color:#5eead4">Prismatic</b> → <b style="color:#f0f9ff">Celestial</b> → <b style="color:#fde68a">Ascended</b>. Reaching Red or Celestial gives that hero a free upgrade.</span></div>`;
+    const details = `<details class="card-row"><summary style="cursor:pointer;font-weight:800">➕ More tips (optional)</summary>
+      <div style="margin-top:8px">${rolesGuide}${tdGuide}${html}</div></details>`;
+    openModal('How to Play', simple + details);
   }
 
   const UPGRADE_INFO = {

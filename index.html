@@ -473,6 +473,33 @@
   .roster-card .role-pill { font-size: 11px; }
   .roster-card button { font-size: 12px; padding: 4px 8px; min-height: 30px; }
   .roster-card .tpill { font-size: 10px; }
+
+  /* v1.6 simpler layout */
+  .menu-extras { width: 100%; min-height: 44px; margin-top: 8px; background: transparent; border-color: transparent; color: var(--muted); font-size: 12px; }
+  #extrasBox { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  #extrasBox.hidden { display: none; }
+  .td-strip-min { justify-content: flex-end; min-height: 0; }
+  .td-strip-min .wave-tag { font-size: 12px; opacity: 0.85; }
+  .hero-ups { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; flex-shrink: 0; }
+  .hero-ups.hidden { display: none; }
+  .hero-up { flex-direction: column; gap: 1px; padding: 4px 2px 3px; min-height: 74px; border-radius: 12px; background: linear-gradient(180deg, #1d2b4d, #14203c); position: relative; }
+  .hero-up .hu-port { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; }
+  .hero-up .hu-lv { position: absolute; top: 2px; right: 4px; font-size: 12px; font-weight: 900; color: #fde68a; }
+  .hero-up .hu-name { font-size: 12px; line-height: 1.05; color: var(--muted); max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .hero-up .hu-cost { font-size: 12px; font-weight: 900; color: var(--gold); }
+  .hero-up.afford { border-color: #fcd34d; box-shadow: 0 0 10px rgba(252,211,77,0.25); }
+  .hero-up.bump { animation: huBump .25s ease; }
+  @keyframes huBump { 50% { transform: scale(1.08); } }
+  .td-ctrl-v16 { grid-template-columns: 2fr 1fr; }
+  .td-ctrl-v16 #tdBtnSummon { min-height: 58px; font-size: 19px; font-weight: 900; justify-content: center; gap: 10px; }
+  .td-ctrl-v16 #tdBtnWave { min-height: 58px; font-size: 14px; justify-content: center; }
+  #tdTutorial { position: absolute; left: 10px; right: 10px; top: 92px; z-index: 30; background: rgba(12, 20, 40, 0.95); border: 2px solid #fcd34d; border-radius: 14px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.55); display: flex; align-items: center; gap: 10px; pointer-events: none; }
+  #tdTutorial.hidden { display: none; }
+  #tdTutorial .tut-step { flex: 0 0 auto; background: #fcd34d; color: #0b1020; font-weight: 900; border-radius: 999px; padding: 3px 9px; font-size: 12px; }
+  #tdTutorial .tut-text { font-size: 14px; font-weight: 800; line-height: 1.25; }
+  #tdTutorial .tut-skip { pointer-events: auto; margin-left: auto; min-height: 32px; min-width: 32px; font-size: 11px; padding: 2px 8px; }
+  .tut-pulse { animation: tutPulse 1s ease-in-out infinite; }
+  @keyframes tutPulse { 50% { box-shadow: 0 0 0 5px rgba(252,211,77,0.55), 0 0 22px rgba(252,211,77,0.6); } }
 </style>
 </head>
 <body>
@@ -480,23 +507,26 @@
 <div id="menuScreen">
   <div class="menu-card">
     <h1 class="menu-logo">⚒️ RUNEFORGE<br>TACTICS</h1>
-    <p class="menu-sub">Long-Run Skyforge Merge Auto-Battler</p>
+    <p class="menu-sub">Summon · Merge · Defend</p>
     <div class="menu-heroes" id="menuHeroes"></div>
     <div class="menu-stats">
-      <div class="menu-stat"><b id="mBest">0</b><span>TD Wave</span></div>
+      <div class="menu-stat"><b id="mBest">0</b><span>⭐ Stars</span></div>
       <div class="menu-stat"><b id="mShards">0</b><span>💎 Shards</span></div>
       <div class="menu-stat"><b id="mRuns">0</b><span>Heroes</span></div>
     </div>
     <button id="btnTdContinue" class="menu-btn green" style="display:none">▶ Continue Forge Defense</button>
-    <button id="btnTdNew" class="menu-btn primary">🛡️ Play Forge Defense</button>
-    <button id="btnRoster" class="menu-btn blue">👥 Hero Roster &amp; Loadout</button>
-    <button id="btnContinue" class="menu-btn green" style="display:none;min-height:44px;font-size:14px">▶ Continue Arena</button>
-    <button id="btnNewRun" style="width:100%;min-height:44px;font-size:14px">⚔️ Skyforge Arena (Auto-Battler)</button>
+    <button id="btnTdNew" class="menu-btn primary">▶ Play</button>
+    <button id="btnRoster" class="menu-btn blue">👥 Heroes</button>
     <div class="menu-row">
-      <button id="btnMeta" class="gold">⚒️ Meta Forge</button>
+      <button id="btnMeta" class="gold">⚒️ Upgrades</button>
       <button id="btnHow">❓ How to Play</button>
     </div>
-    <div class="menu-ver" id="mVer">RuneForge Tactics v1.5 · Offline Ready</div>
+    <button id="btnExtras" class="menu-extras">Extras ▾</button>
+    <div id="extrasBox" class="hidden">
+      <button id="btnContinue" class="menu-btn green" style="display:none;min-height:44px;font-size:14px">▶ Continue Arena</button>
+      <button id="btnNewRun" style="width:100%;min-height:44px;font-size:14px">⚔️ Skyforge Arena (Auto-Battler)</button>
+    </div>
+    <div class="menu-ver" id="mVer">RuneForge Tactics v1.6 · Offline Ready</div>
   </div>
 </div>
 
@@ -508,11 +538,10 @@
     <button class="hud-btn" id="tdBtnSpeed" aria-label="TD Speed">1×</button>
     <button class="hud-btn" id="tdBtnPause" aria-label="TD Pause">☰</button>
   </div>
-  <div class="strip">
-    <button class="tchip" id="tdBtnTraits" style="flex:0 0 auto">Teams</button>
-    <div class="trait-scroll" id="tdTraitStrip"></div>
+  <div class="strip td-strip-min">
     <div class="wave-tag" id="tdWaveTag">Wave 1</div>
   </div>
+  <div id="tdTutorial" class="hidden"></div>
   <div class="arena-wrap">
     <canvas id="tdArena" style="width:100%;height:100%;display:block;touch-action:none"></canvas>
     <div class="banner hidden" id="tdBanner"></div>
@@ -524,11 +553,10 @@
       </div>
     </div>
   </div>
-  <div class="td-ctrl">
+  <div class="hero-ups hidden" id="tdHeroUps" aria-label="Hero upgrades"></div>
+  <div class="td-ctrl td-ctrl-v16">
     <button id="tdBtnSummon" class="blue">Summon 12⚡</button>
-    <button id="tdBtnPowerUp" class="gold">⚡ Power-Up</button>
-    <button id="tdBtnOdds">Odds Lv1 22⚡</button>
-    <button id="tdBtnWave" class="primary">▶ START WAVE</button>
+    <button id="tdBtnWave" class="primary">▶ START</button>
   </div>
 </div>
 

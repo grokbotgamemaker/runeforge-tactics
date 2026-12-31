@@ -91,8 +91,24 @@
     }
     return out;
   }
+  // v1.6: old in-progress runs keep their bought power-ups and odds; unspent shop offers are simply dropped.
+  function migrateTdRunV16(run) {
+    if (!run || run.v16) return run;
+    run.v16 = true;
+    run.heroUpgrades = run.heroUpgrades || {};
+    if (run.autoWave === undefined) run.autoWave = true;
+    run.powerUpOffer = [];
+    if (run.pendingChoice && run.pendingChoice.kind === 'red_reward') {
+      const tid = D.remapHeroId(run.pendingChoice.troopId);
+      if (tid) run.heroUpgrades[tid] = (run.heroUpgrades[tid] || 0) + 1;
+      run.pendingChoice = null;
+    }
+    return run;
+  }
+
   function migrateTdRun(run) {
     if (!run || typeof run !== 'object') return run;
+    migrateTdRunV16(run);
     const R = D.remapHeroId;
     if (Array.isArray(run.slots)) {
       for (const h of run.slots) if (h && h.troopId) h.troopId = R(h.troopId);
@@ -163,6 +179,13 @@
     if (!m.levelBest || typeof m.levelBest !== 'object') m.levelBest = {};
 
     migrateHeroMeta(m);
+
+    // v1.6 migration (never wipes): players who already played skip the first-time tutorial.
+    if (!m.v16) {
+      m.v16 = true;
+      const played = (m.levelsCleared || 0) > 0 || (m.tdRuns || 0) > 0 || (m.runsPlayed || 0) > 0 || (m.tdBestWave || 0) > 0;
+      if (typeof m.tutorialDone !== 'boolean') m.tutorialDone = !!played;
+    }
 
     if (!Array.isArray(m.loadout) || m.loadout.length !== 5) {
       m.loadout = TD.STARTER_IDS.slice(0, 5);
@@ -316,7 +339,9 @@
       endless: false,
       victoryPrompted: false,
       over: false,
-      autoWave: false,
+      autoWave: true,
+      heroUpgrades: {},
+      v16: true,
       _uid: 0,
       metaSnap: { upgrades: { ...up } }
     };
@@ -331,6 +356,11 @@
     return run;
   }
 
+  function autoOddsLevel(run) {
+    const w = run.wave || 1;
+    return w >= 12 ? 2 : 1;
+  }
+
   function getSummonCost(run) {
     const disc = Math.min(0.45, tdAugVal(run, 'costDisc'));
     const raw = 12 + Math.floor(run.summons * 3.0);
@@ -342,6 +372,29 @@
     const owned = (run.powerUps[troopId] || []).length;
     const raw = 15 + owned * 12;
     return Math.max(6, Math.round(raw * (1 - disc)));
+  }
+
+  // v1.6: one simple upgrade per hero type (Random Dice style). Each level: +18% damage and +6% attack speed for every copy.
+  const HERO_UPGRADE = { dmg: 0.23, aspd: 0.07, max: 12 };
+  function heroUpgradeLevel(run, troopId) {
+    return (run.heroUpgrades && run.heroUpgrades[troopId]) || 0;
+  }
+  function getHeroUpgradeCost(run, troopId) {
+    const disc = Math.min(0.45, tdAugVal(run, 'costDisc'));
+    const lv = heroUpgradeLevel(run, troopId);
+    return Math.max(6, Math.round((14 + lv * 9) * (1 - disc)));
+  }
+  function buyHeroUpgrade(run, troopId) {
+    if (!run.loadout || !run.loadout.includes(troopId)) return { ok: false, reason: 'loadout' };
+    const lv = heroUpgradeLevel(run, troopId);
+    if (lv >= HERO_UPGRADE.max) return { ok: false, reason: 'max' };
+    const cost = getHeroUpgradeCost(run, troopId);
+    if (run.sparks < cost) return { ok: false, reason: 'sparks' };
+    run.sparks -= cost;
+    run.heroUpgrades = run.heroUpgrades || {};
+    run.heroUpgrades[troopId] = lv + 1;
+    run.powerUpsBought = (run.powerUpsBought || 0) + 1;
+    return { ok: true, level: lv + 1, cost };
   }
 
   function getRerollOfferCost(run) {
@@ -359,10 +412,18 @@
     run.sparks -= cost;
     run.summons++;
     const slotIdx = open[Math.floor(rand() * open.length)];
-    const troopId = run.loadout[Math.floor(rand() * run.loadout.length)];
+    let troopId = run.loadout[Math.floor(rand() * run.loadout.length)];
+    if (run.tutorialPair) {
+      // First-time tutorial: the second summon matches the first hero so there is always a pair to merge.
+      const lone = run.slots.find(h => h && h.tier === 1 && run.loadout.includes(h.troopId));
+      if (lone) troopId = lone.troopId;
+      run.tutorialPair = false;
+    }
 
     // Roll tier from summonOddsLv + Lucky Anvil augment
-    const od = TD.SUMMON_ODDS[run.summonOddsLv].odds;
+    // v1.6: the Odds button is gone; summon quality now grows by itself as the level goes on.
+    const oddsLv = Math.max(run.summonOddsLv || 1, autoOddsLevel(run));
+    const od = TD.SUMMON_ODDS[oddsLv].odds;
     const lucky = Math.round(tdAugVal(run, 'purpleOdds') * 100);
     const goldP = od[2];
     const purpP = Math.min(100 - goldP, od[1] + lucky);
@@ -422,9 +483,9 @@
       if (dst.tier === 4) run.redCount++;
       if (TD.MILESTONE_TIERS.includes(dst.tier)) {
         redReward = true;
-        if (!run.pendingChoice) {
-          run.pendingChoice = makeHeroPowerUpChoice(dst.troopId, true, rng);
-        }
+        // v1.6: the free reward is automatic (+1 upgrade level for this hero), no popup.
+        run.heroUpgrades = run.heroUpgrades || {};
+        run.heroUpgrades[dst.troopId] = (run.heroUpgrades[dst.troopId] || 0) + 1;
       }
       return { ok: true, action: 'merge', slotIdx: toIdx, hero: dst, newTier: dst.tier, redReward };
     }
@@ -574,6 +635,9 @@
       else if (p.stat === 'auraBoost') { auraBonusAtk += p.val; auraBonusAspd += (p.val2 || 0); }
       else if (p.stat === 'rangePct') { rangeMult += p.val * 0.6; puDmgAdd += (p.val2 || 0); }
     }
+    const huLv = heroUpgradeLevel(run, h.troopId);
+    puDmgAdd += huLv * HERO_UPGRADE.dmg;
+    puAspdAdd += huLv * HERO_UPGRADE.aspd;
     dmgMult *= (1 + puDmgAdd);
     aspdMult *= (1 + puAspdAdd);
 
@@ -1070,7 +1134,7 @@
           { id: 'finish',  name: 'Claim Victory & Shards', icon: '🏆', desc: 'End the run now and bank all Rune Shards.' }
         ]
       };
-    } else if (clearedWave % 4 === 0 && !run.pendingChoice) {
+    } else if (clearedWave % 4 === 0 && !run.pendingChoice && !(run.levelId && run.levelId !== 'endless' && run.levelId <= 3)) {
       run.pendingChoice = makeTdAugmentChoice(run, rand);
     }
 
@@ -1096,7 +1160,7 @@
     ensureTdMeta, migrateTdRun, migrateSkyforgeRun, isHeroUnlocked, getUnlockProgress, checkUnlocks,
     tdAugVal, createTdRun, getSummonCost, getPowerUpCost, getRerollOfferCost,
     summonHero, upgradeSummonOdds, mergeOrMove, sellHero, heroDps, boardPower, previewMerge, tierPerks,
-    rollPowerUpOffer, buyPowerUp, makeHeroPowerUpChoice, makeTdAugmentChoice, applyTdChoice,
+    rollPowerUpOffer, buyPowerUp, buyHeroUpgrade, getHeroUpgradeCost, heroUpgradeLevel, HERO_UPGRADE, migrateTdRunV16, makeHeroPowerUpChoice, makeTdAugmentChoice, applyTdChoice,
     computeHeroStats, generateTdWave, generateRunWave, TdWaveSim, isLevelUnlocked, isEndlessUnlocked, SHARD_LEVEL, resolveTdWave, calcTdShards
   };
 
