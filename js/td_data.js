@@ -22,67 +22,38 @@
   const SQUAD_BONUS = 0.12;
   const SQUAD_MAX = 0.48;
 
-  // Starter 6 + 15 Unlockable Heroes (21 total, consistent with v1.0 Meta Forge 3 shard unlockables!)
-  // unlock: { kind: 'starter' | 'wave' | 'boss' | 'ach' | 'shards', target, label }
+  // v1.5: 5 starters + 7 unlocks spread across the 24 levels (a new hero every 3 levels)
+  // unlock: { kind: 'starter' | 'level', target, label }
   const HERO_UNLOCKS = {
-    // 6 Starters
-    // v1.4: 5 role-clear starters
     forge_squire:    { kind: 'starter', label: 'Starter Hero' },
     rime_archer:     { kind: 'starter', label: 'Starter Hero' },
     pyre_mystic:     { kind: 'starter', label: 'Starter Hero' },
     cryo_sage:       { kind: 'starter', label: 'Starter Hero' },
     bramble_guard:   { kind: 'starter', label: 'Starter Hero' },
-    // Former starters become level-clear unlocks (existing players keep them via migration)
-    mote_acolyte:    { kind: 'level', target: 2, label: 'Beat Level 2' },
-    cinder_imp:      { kind: 'level', target: 3, label: 'Beat Level 3' },
-    // 5 Wave Milestones
-    gale_ranger:     { kind: 'level', target: 4, label: 'Beat Level 4', legacy: { kind: 'wave', target: 10 } },
-    glacier_knight:  { kind: 'level', target: 6, label: 'Beat Level 6', legacy: { kind: 'wave', target: 15 } },
-    volt_striker:    { kind: 'level', target: 8, label: 'Beat Level 8', legacy: { kind: 'wave', target: 20 } },
-    ember_druid:     { kind: 'level', target: 10, label: 'Beat Level 10', legacy: { kind: 'wave', target: 25 } },
-        // 4 Boss Kills
-    moss_warden:     { kind: 'level', target: 5, label: 'Beat Level 5', legacy: { kind: 'boss', target: 10 } },
-    coil_sentinel:   { kind: 'level', target: 12, label: 'Beat Level 12', legacy: { kind: 'boss', target: 20 } },
-    dusk_stalker:    { kind: 'level', target: 15, label: 'Beat Level 15', legacy: { kind: 'boss', target: 30 } },
-    obsidian_golem:  { kind: 'level', target: 20, label: 'Beat Level 20', legacy: { kind: 'boss', target: 40 } },
-    // 3 Achievements
-    void_scribe:     { kind: 'level', target: 9, label: 'Beat Level 9', legacy: { kind: 'ach', target: 'red_merge' } },
-    sunflare_lancer: { kind: 'level', target: 13, label: 'Beat Level 13', legacy: { kind: 'ach', target: 'powerups_10' } },
-    blight_reaper:   { kind: 'level', target: 18, label: 'Beat Level 18', legacy: { kind: 'ach', target: 'wave30_4types' } },
-    // 3 Rune Shard unlocks (exact same 3 as v1.0 Meta Forge!)
-    aegis_templar:   { kind: 'shards', target: 35,  label: 'Unlock for 35 💎 Rune Shards' },
-    tempest_oracle:  { kind: 'shards', target: 65,  label: 'Unlock for 65 💎 Rune Shards' },
-    cinder_colossus: { kind: 'shards', target: 100, label: 'Unlock for 100 💎 Rune Shards' }
+    mote_acolyte:    { kind: 'level', target: 3,  label: 'Beat Level 3' },
+    cinder_imp:      { kind: 'level', target: 6,  label: 'Beat Level 6' },
+    volt_striker:    { kind: 'level', target: 9,  label: 'Beat Level 9' },
+    tempest_oracle:  { kind: 'level', target: 12, label: 'Beat Level 12' },
+    blight_reaper:   { kind: 'level', target: 15, label: 'Beat Level 15' },
+    ember_druid:     { kind: 'level', target: 18, label: 'Beat Level 18' },
+    cinder_colossus: { kind: 'level', target: 21, label: 'Beat Level 21' }
   };
 
-  // TD combat kit for every one of the 21 heroes
-  // kind: 'single' | 'aoe' | 'multi' | 'chain' | 'beam' | 'aura' | 'global'
+  // TD combat kit for each of the 12 heroes. Every hero has one clear job.
+  // kind: 'single' | 'aoe' | 'chain' | 'aura' | 'summon'
   const TD_SPECS = {
-    bramble_guard:   { dmg: 24, aspd: 0.95, range: 2.0, kind: 'aura',   aoe: 1.15, auraAtk: 0.18, kitDesc: 'Support tank: thorn bursts, and nearby heroes deal +18% damage.' },
+    forge_squire:    { dmg: 50, aspd: 1.05, range: 1.5, kind: 'single', proj: 1, melee: true, kitDesc: 'Short-range melee: huge damage, only hits enemies next to its tile.' },
     rime_archer:     { dmg: 27, aspd: 1.20, range: 4.4, kind: 'single', proj: 1, kitDesc: 'Long-range archer: shoots one enemy from very far away.' },
-    forge_squire:    { dmg: 50, aspd: 1.05, range: 1.5, kind: 'single', proj: 1, melee: true, kitDesc: 'Short-range melee bruiser: huge damage, only hits enemies next to its tile.' },
-    mote_acolyte:    { dmg: 20, aspd: 1.10, range: 2.9, kind: 'aura',   proj: 1, auraAspd: 0.16, kitDesc: 'Homing aether bolts + buffs adjacent heroes +16% ASPD.' },
-    cinder_imp:      { dmg: 30, aspd: 1.30, range: 2.5, kind: 'single', proj: 1, crit: 0.25, burn: 18, kitDesc: 'High-crit burning daggers that ignite foes over 3s.' },
-    pyre_mystic:     { dmg: 32, aspd: 0.85, range: 2.8, kind: 'aoe',    aoe: 1.45, burn: 14, kitDesc: 'Medium-range mage: fireballs explode and splash nearby enemies.' },
-
-    gale_ranger:     { dmg: 22, aspd: 1.32, range: 3.4, kind: 'multi',  proj: 3, kitDesc: 'Fires 3 simultaneous wind arrows at path enemies.' },
-    glacier_knight:  { dmg: 30, aspd: 0.90, range: 2.2, kind: 'aoe',    aoe: 1.45, slow: 0.36, slowDur: 2.8, kitDesc: 'Wide frost nova chilling entire path bends.' },
-    volt_striker:    { dmg: 31, aspd: 1.22, range: 2.8, kind: 'chain',  chains: 3, crit: 0.18, kitDesc: 'Chain lightning arcing across 3 enemies.' },
-    ember_druid:     { dmg: 28, aspd: 0.98, range: 2.8, kind: 'aura',   aoe: 1.10, burn: 22, auraAtk: 0.16, auraCrit: 0.10, kitDesc: 'Burning seed splash + buffs neighbors +16% DMG & +10% Crit.' },
-    cryo_sage:       { dmg: 20, aspd: 1.00, range: 2.9, kind: 'aoe',    aoe: 1.3, slow: 0.45, slowDur: 3.0, kitDesc: 'Frost caster: chills groups of enemies so they move much slower.' },
-
-    moss_warden:     { dmg: 29, aspd: 0.92, range: 2.4, kind: 'aoe',    aoe: 1.25, slow: 0.45, stun: 0.75, stunEvery: 3, kitDesc: 'Root snare traps stopping fast & splitting packs.' },
-    coil_sentinel:   { dmg: 35, aspd: 1.08, range: 2.7, kind: 'chain',  chains: 4, shieldBreak: 1.75, armorShred: 0.25, kitDesc: 'Tesla arcs shredding Armor & breaking Shields.' },
-    dusk_stalker:    { dmg: 46, aspd: 1.05, range: 3.5, kind: 'single', proj: 1, crit: 0.35, bossMult: 1.65, execBonus: 0.60, kitDesc: 'Boss-hunter sniper: massive crits & execute damage.' },
-    obsidian_golem:  { dmg: 44, aspd: 0.76, range: 2.3, kind: 'aoe',    aoe: 1.55, stun: 0.90, stunEvery: 3, armorShred: 0.35, kitDesc: 'Gravity pulse stunning packs and crushing armor.' },
-
-    void_scribe:     { dmg: 38, aspd: 1.04, range: 3.6, kind: 'beam',   pierce: 4, shieldBreak: 1.6, kitDesc: 'Piercing void laser slicing through 4 lined-up foes.' },
-    sunflare_lancer: { dmg: 42, aspd: 1.08, range: 3.1, kind: 'aoe',    aoe: 1.35, burn: 38, stun: 0.50, stunEvery: 4, kitDesc: 'Blazing sky-lance igniting clusters for heavy DoT.' },
-    blight_reaper:   { dmg: 40, aspd: 1.12, range: 2.7, kind: 'aoe',    aoe: 1.35, antiHeal: true, burn: 34, shieldBreak: 1.5, kitDesc: 'Cursed scythe stopping enemy healing & melting shields.' },
-
-    aegis_templar:   { dmg: 34, aspd: 1.00, range: 2.7, kind: 'aura',   aoe: 1.25, auraAtk: 0.25, auraAspd: 0.14, kitDesc: 'Sanctum aura: +25% DMG & +14% ASPD to all neighbors.' },
-    tempest_oracle:  { dmg: 42, aspd: 1.02, range: 9.0, kind: 'global', proj: 2, flyingMult: 1.6, bossMult: 1.35, kitDesc: 'Global skyfall strikes highest-HP & Flying foes anywhere.' },
-    cinder_colossus: { dmg: 52, aspd: 0.80, range: 3.0, kind: 'aoe',    aoe: 1.65, slow: 0.35, burn: 36, stun: 0.85, stunEvery: 3, shatterMult: 1.45, kitDesc: 'Thermal Shatter meteor: bonus damage to Chilled/Burning foes.' }
+    pyre_mystic:     { dmg: 32, aspd: 0.85, range: 2.8, kind: 'aoe',    aoe: 1.45, burn: 14, kitDesc: 'Medium-range fire mage: fireballs explode and splash nearby enemies.' },
+    cryo_sage:       { dmg: 20, aspd: 1.00, range: 2.9, kind: 'aoe',    aoe: 1.3, slow: 0.45, slowDur: 3.0, stun: 0.9, stunEvery: 4, kitDesc: 'Frost mage: chills groups so they move slower, and freezes them every 4th blast.' },
+    bramble_guard:   { dmg: 24, aspd: 0.95, range: 2.0, kind: 'aura',   aoe: 1.15, auraAtk: 0.18, kitDesc: 'Guardian: thorn bursts, and nearby heroes deal +18% damage.' },
+    mote_acolyte:    { dmg: 20, aspd: 1.10, range: 2.9, kind: 'aura',   proj: 1, auraAspd: 0.22, kitDesc: 'Bard: nearby heroes attack +22% faster.' },
+    cinder_imp:      { dmg: 34, aspd: 1.15, range: 2.8, kind: 'single', proj: 1, crit: 0.35, targetStrongest: true, kitDesc: 'Assassin: always strikes the strongest enemy in range, with big crits.' },
+    volt_striker:    { dmg: 31, aspd: 1.22, range: 2.8, kind: 'chain',  chains: 3, crit: 0.12, kitDesc: 'Lightning caster: chain lightning jumps across 3 enemies.' },
+    tempest_oracle:  { dmg: 150, aspd: 0.45, range: 5.2, kind: 'single', proj: 1, armorPierce: 0.6, kitDesc: 'Sniper: very slow, huge shots from far away that ignore 60% of armor.' },
+    blight_reaper:   { dmg: 22, aspd: 1.00, range: 3.0, kind: 'single', proj: 1, poison: 40, curse: 0.25, kitDesc: 'Poison: poisons enemies over time and curses them to take +25% damage.' },
+    ember_druid:     { dmg: 18, aspd: 0.85, range: 3.0, kind: 'summon', summonDmg: 30, kitDesc: 'Summoner: calls spirit helpers onto the path that shoot nearby enemies.' },
+    cinder_colossus: { dmg: 72, aspd: 0.48, range: 3.2, kind: 'aoe',    aoe: 1.9, kitDesc: 'Bomber: slow, giant blasts that hit a big area.' }
   };
 
   // Tailored Hero Power-Up pool per hero type (stackable, applies to EVERY copy of that hero type!)
@@ -109,10 +80,10 @@
     if (spec.slow || spec.stun) {
       pool.push({ id: 'cc', name: 'Deep Chill', icon: '❄️', desc: '+14% Slow & +0.35s Stun duration.', stat: 'ccBoost', val: 0.14, val2: 0.35 });
     }
-    if (spec.burn) {
-      pool.push({ id: 'burn', name: 'Inferno Core', icon: '🔥', desc: '+65% Burn DoT & +12% Damage.', stat: 'burnPct', val: 0.65, val2: 0.12 });
+    if (spec.burn || spec.poison) {
+      pool.push({ id: 'burn', name: spec.poison ? 'Deadly Venom' : 'Inferno Core', icon: spec.poison ? '☠️' : '🔥', desc: spec.poison ? '+65% Poison damage & +12% Damage.' : '+65% Burn DoT & +12% Damage.', stat: 'burnPct', val: 0.65, val2: 0.12 });
     }
-    if (spec.kind === 'aura') {
+    if (spec.kind === 'aura' || spec.kind === 'summon') {
       pool.push({ id: 'aura', name: 'Radiant Beacon', icon: '✨', desc: '+12% Neighbor DMG & +10% Neighbor ASPD.', stat: 'auraBoost', val: 0.12, val2: 0.10 });
     }
     pool.push({ id: 'range', name: 'Eagle Sight', icon: '🔭', desc: '+20% Range & +18% Damage.', stat: 'rangePct', val: 0.20, val2: 0.18 });
@@ -184,21 +155,23 @@
   };
 
 
-  // v1.4 Role families: clear role + range band for every hero
+  // v1.5: one role per hero, so every card says exactly what the hero does.
   const ROLE_FAMILIES = {
-    melee:   { id: 'melee',   name: 'Melee',   icon: '🗡️', desc: 'Fights up close with big damage.' },
-    archer:  { id: 'archer',  name: 'Archer',  icon: '🏹', desc: 'Shoots single enemies from far away.' },
-    mage:    { id: 'mage',    name: 'Mage',    icon: '💥', desc: 'Blasts groups of enemies at once.' },
-    frost:   { id: 'frost',   name: 'Frost',   icon: '❄️', desc: 'Slows or stops enemies.' },
-    support: { id: 'support', name: 'Support', icon: '🛡️', desc: 'Makes nearby heroes stronger.' }
+    forge_squire:    { id: 'forge_squire',    name: 'Melee Warrior',    icon: '🗡️', desc: 'Short-range damage.' },
+    rime_archer:     { id: 'rime_archer',     name: 'Archer',          icon: '🏹', desc: 'Long-range single target.' },
+    pyre_mystic:     { id: 'pyre_mystic',     name: 'Fire Mage',        icon: '🔥', desc: 'Splash damage on groups.' },
+    cryo_sage:       { id: 'cryo_sage',       name: 'Frost Mage',       icon: '❄️', desc: 'Slows and freezes.' },
+    bramble_guard:   { id: 'bramble_guard',   name: 'Guardian',         icon: '🛡️', desc: 'Buffs nearby heroes.' },
+    mote_acolyte:    { id: 'mote_acolyte',    name: 'Bard',             icon: '🎵', desc: 'Nearby heroes attack faster.' },
+    cinder_imp:      { id: 'cinder_imp',      name: 'Assassin',         icon: '🥷', desc: 'Crits the strongest enemy.' },
+    volt_striker:    { id: 'volt_striker',    name: 'Lightning Caster', icon: '⚡', desc: 'Chain lightning.' },
+    tempest_oracle:  { id: 'tempest_oracle',  name: 'Sniper',           icon: '🎯', desc: 'Huge armor-piercing shots.' },
+    blight_reaper:   { id: 'blight_reaper',   name: 'Poison',           icon: '☠️', desc: 'Damage over time and weaken.' },
+    ember_druid:     { id: 'ember_druid',     name: 'Summoner',         icon: '👻', desc: 'Summons spirit helpers.' },
+    cinder_colossus: { id: 'cinder_colossus', name: 'Bomber',           icon: '💣', desc: 'Big slow explosions.' }
   };
-  const HERO_ROLES = {
-    forge_squire: 'melee', cinder_imp: 'melee', sunflare_lancer: 'melee', blight_reaper: 'melee',
-    rime_archer: 'archer', gale_ranger: 'archer', dusk_stalker: 'archer', tempest_oracle: 'archer',
-    pyre_mystic: 'mage', volt_striker: 'mage', void_scribe: 'mage', cinder_colossus: 'mage',
-    cryo_sage: 'frost', glacier_knight: 'frost', moss_warden: 'frost',
-    bramble_guard: 'support', mote_acolyte: 'support', ember_druid: 'support', coil_sentinel: 'support', obsidian_golem: 'support', aegis_templar: 'support'
-  };
+  const HERO_ROLES = {};
+  Object.keys(ROLE_FAMILIES).forEach(id => { HERO_ROLES[id] = id; });
   function rangeBand(troopId) {
     const r = (TD_SPECS[troopId] || {}).range || 2.5;
     if (r <= 2.0) return 'Short';
@@ -206,8 +179,8 @@
     return 'Long';
   }
   function heroRole(troopId) {
-    const fam = ROLE_FAMILIES[HERO_ROLES[troopId] || 'mage'];
-    return { family: fam.id, name: fam.name, icon: fam.icon, range: rangeBand(troopId), desc: (TD_SPECS[troopId] || {}).kitDesc || '' };
+    const fam = ROLE_FAMILIES[troopId] || ROLE_FAMILIES.pyre_mystic;
+    return { family: fam.id, name: fam.name, icon: fam.icon, range: rangeBand(troopId), desc: (TD_SPECS[troopId] || {}).kitDesc || fam.desc };
   }
 
   // v1.4 Level map: 24 levels in 4 zones. diff = difficulty wave offset into the classic curve.

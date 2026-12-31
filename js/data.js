@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
 
-  const VERSION = 'v1.4.1';
+  const VERSION = 'v1.5';
   const STORAGE_PREFIX = 'rft_';
 
   const ROLES = {
@@ -12,146 +12,134 @@
     assassin: { id: 'assassin', name: 'Assassin', icon: '🗡️', color: '#c084fc' }
   };
 
-  // 7 Traits, each with 2 / 4 / 6 thresholds
+  // v1.5 Team Bonuses: 3 simple groups instead of 7 traits. Count different heroes from each group on your board.
   const TRAITS = {
-    ironclad: {
-      id: 'ironclad', name: 'Ironclad', icon: '🛡️', color: '#7cb5ff',
-      thresholds: [2, 4, 6],
-      short: 'Armor & start-of-combat Shield',
-      desc: 'Ironclad units gain Armor and a Shield at combat start. At 6, reflect 20% damage taken.',
+    fighters: {
+      id: 'fighters', name: 'Fighters', icon: '🗡️', color: '#ff9259',
+      thresholds: [2, 3],
+      short: 'Melee, Guardian and Assassin hit harder',
+      desc: 'Have 2 different Fighters (Forge Squire, Bramble Guard, Cinder Assassin): Fighters deal +25% damage. All 3: +45%.',
+      members: ['forge_squire', 'bramble_guard', 'cinder_imp'],
       tiers: [
-        { need: 2, armor: 22, shield: 140, thorns: 0,    label: '+22 Armor, 140 Shield' },
-        { need: 4, armor: 48, shield: 320, thorns: 0,    label: '+48 Armor, 320 Shield' },
-        { need: 6, armor: 85, shield: 640, thorns: 0.20, label: '+85 Armor, 640 Shield, 20% Thorns' }
+        { need: 2, dmgPct: 0.25, label: 'Fighters deal +25% damage' },
+        { need: 3, dmgPct: 0.45, label: 'Fighters deal +45% damage' }
       ]
     },
-    ember: {
-      id: 'ember', name: 'Ember', icon: '🔥', color: '#ff7b47',
-      thresholds: [2, 4, 6],
-      short: 'Bonus ATK & Burn over time',
-      desc: 'Ember units gain Attack Damage and ignite targets for 3s. At 6, slain foes explode for AoE fire damage.',
+    shooters: {
+      id: 'shooters', name: 'Shooters', icon: '🏹', color: '#6ee7b7',
+      thresholds: [2],
+      short: 'Archer and Sniper attack faster',
+      desc: 'Have both Shooters (Rime Archer and Tempest Sniper): Shooters attack +35% faster.',
+      members: ['rime_archer', 'tempest_oracle'],
       tiers: [
-        { need: 2, atkPct: 0.16, burn: 32,  boom: 0,   label: '+16% ATK, 32 Burn' },
-        { need: 4, atkPct: 0.38, burn: 78,  boom: 0,   label: '+38% ATK, 78 Burn' },
-        { need: 6, atkPct: 0.70, burn: 165, boom: 180, label: '+70% ATK, 165 Burn, 180 Kill Blast' }
+        { need: 2, aspdPct: 0.35, label: 'Shooters attack +35% faster' }
       ]
     },
-    frost: {
-      id: 'frost', name: 'Frost', icon: '❄️', color: '#6ee7ff',
-      thresholds: [2, 4, 6],
-      short: 'Bonus Max HP & Chill slow',
-      desc: 'Frost units gain Max HP and Chill enemies (slowing attack speed). At 6, every 4th hit Freezes for 1.3s.',
+    magic: {
+      id: 'magic', name: 'Magic', icon: '✨', color: '#c084fc',
+      thresholds: [2, 4],
+      short: 'Magic heroes deal more damage',
+      desc: 'Have 2 different Magic heroes (Pyre Mystic, Cryo Sage, Volt Striker, Mote Bard, Blight Witch, Grove Summoner, Cinder Bomber): Magic heroes deal +22% damage. 4 or more: +40%.',
+      members: ['pyre_mystic', 'cryo_sage', 'volt_striker', 'mote_acolyte', 'blight_reaper', 'ember_druid', 'cinder_colossus'],
       tiers: [
-        { need: 2, hpPct: 0.16, slow: 0.18, freezeEvery: 0, label: '+16% HP, 18% Chill' },
-        { need: 4, hpPct: 0.34, slow: 0.32, freezeEvery: 0, label: '+34% HP, 32% Chill' },
-        { need: 6, hpPct: 0.58, slow: 0.45, freezeEvery: 4, label: '+58% HP, 45% Chill, Freeze on 4th hit' }
-      ]
-    },
-    storm: {
-      id: 'storm', name: 'Storm', icon: '⚡', color: '#ffd447',
-      thresholds: [2, 4, 6],
-      short: 'Attack Speed & Chain Lightning',
-      desc: 'Storm units gain Attack Speed and fire chain lightning every 3rd attack.',
-      tiers: [
-        { need: 2, aspd: 0.22, bolts: 2, boltDmg: 45,  label: '+22% ASPD, 2-bolt chain' },
-        { need: 4, aspd: 0.48, bolts: 3, boltDmg: 95,  label: '+48% ASPD, 3-bolt chain' },
-        { need: 6, aspd: 0.85, bolts: 5, boltDmg: 185, label: '+85% ASPD, 5-bolt chain' }
-      ]
-    },
-    shadow: {
-      id: 'shadow', name: 'Shadow', icon: '🌑', color: '#c084fc',
-      thresholds: [2, 4, 6],
-      short: 'Backline Leap, Crit & Lifesteal',
-      desc: 'Shadow units leap behind foes at combat start and gain Crit Chance & Crit Damage. At 6, gain 24% Lifesteal.',
-      tiers: [
-        { need: 2, crit: 0.20, critDmg: 0.35, vamp: 0,    label: '+20% Crit, +35% Crit Dmg' },
-        { need: 4, crit: 0.42, critDmg: 0.75, vamp: 0,    label: '+42% Crit, +75% Crit Dmg' },
-        { need: 6, crit: 0.68, critDmg: 1.30, vamp: 0.24, label: '+68% Crit, +130% Crit Dmg, 24% Vamp' }
-      ]
-    },
-    aether: {
-      id: 'aether', name: 'Aether', icon: '✨', color: '#f472b6',
-      thresholds: [2, 4, 6],
-      short: 'Team Mana Gain & Ability Power',
-      desc: 'All allies gain Mana faster and bonus Ability Power (doubled for Aether units).',
-      tiers: [
-        { need: 2, manaPct: 0.25, apPct: 0.20, label: '+25% Mana, +20% AP' },
-        { need: 4, manaPct: 0.55, apPct: 0.48, label: '+55% Mana, +48% AP' },
-        { need: 6, manaPct: 1.00, apPct: 0.95, label: '+100% Mana, +95% AP' }
-      ]
-    },
-    verdant: {
-      id: 'verdant', name: 'Verdant', icon: '🌿', color: '#5eead4',
-      thresholds: [2, 4, 6],
-      short: 'HP Regen & Team Resilience',
-      desc: 'Verdant units regenerate Max HP every second. At 6, allies above 50% HP take 22% less damage.',
-      tiers: [
-        { need: 2, regen: 0.030, drAboveHalf: 0,    label: '3% HP/s Regen' },
-        { need: 4, regen: 0.065, drAboveHalf: 0,    label: '6.5% HP/s Regen' },
-        { need: 6, regen: 0.115, drAboveHalf: 0.22, label: '11.5% HP/s Regen, 22% Team DR' }
+        { need: 2, dmgPct: 0.22, label: 'Magic heroes deal +22% damage' },
+        { need: 4, dmgPct: 0.40, label: 'Magic heroes deal +40% damage' }
       ]
     }
   };
+  const LEGACY_TRAIT_GROUP = {
+    bramble_guard: 'fighters', forge_squire: 'fighters', glacier_knight: 'fighters', moss_warden: 'fighters',
+    obsidian_golem: 'fighters', aegis_templar: 'fighters', sunflare_lancer: 'fighters', cinder_imp: 'fighters', dusk_stalker: 'fighters',
+    rime_archer: 'shooters', gale_ranger: 'shooters', tempest_oracle: 'shooters', void_scribe: 'shooters', coil_sentinel: 'shooters',
+    pyre_mystic: 'magic', cryo_sage: 'magic', volt_striker: 'magic', mote_acolyte: 'magic', ember_druid: 'magic',
+    blight_reaper: 'magic', cinder_colossus: 'magic'
+  };
+  function traitGroupOf(troopId) { return LEGACY_TRAIT_GROUP[troopId] || null; }
 
-  // 21 Original Troops — every unique pair of the 7 traits (6 troops per trait)
-  // Star scaling: 1★ = 1.0, 2★ = 1.85 HP / 1.75 ATK / 1.65 Ability, 3★ = 3.4 HP / 3.1 ATK / 2.85 Ability
+  // v1.5: 12 heroes, each with one clear job. `title` is the job subtitle shown on roster cards.
   const TROOPS = [
-    // Cost 1 (5)
-    { id: 'bramble_guard', name: 'Bramble Guard', cost: 1, role: 'tank', traits: ['ironclad', 'verdant'],
-      hp: 680, atk: 42, aspd: 0.68, range: 1, manaMax: 70, armor: 22,
-      abName: 'Thorn Bulwark', abDesc: 'Gains 260 Shield and damages adjacent foes for 95.',
-      abType: 'shield_nova', abVal: 260, abVal2: 95,
-      pal: ['#4b7f52', '#95d5b2', '#64748b'], shape: 'shield' },
-
-    { id: 'cinder_imp', name: 'Cinder Imp', cost: 1, role: 'assassin', traits: ['ember', 'shadow'],
-      hp: 430, atk: 58, aspd: 0.92, range: 1, manaMax: 55, armor: 10,
-      abName: 'Spark Shiv', abDesc: 'Backstabs target for 175 fire damage.',
-      abType: 'single_burst', abVal: 175, abVal2: 0,
-      pal: ['#ea580c', '#fde047', '#3b0764'], shape: 'dagger' },
-
-    { id: 'rime_archer', name: 'Rime Archer', cost: 1, role: 'ranged', traits: ['frost', 'storm'],
-      hp: 420, atk: 52, aspd: 0.85, range: 4, manaMax: 60, armor: 10,
-      abName: 'Hail Volley', abDesc: 'Fires 3 frost arrows dealing 95 damage each.',
-      abType: 'multi_shot', abVal: 95, abVal2: 3,
-      pal: ['#0284c7', '#bae6fd', '#facc15'], shape: 'bow' },
-
-    { id: 'mote_acolyte', name: 'Mote Acolyte', cost: 1, role: 'support', traits: ['aether', 'verdant'],
-      hp: 450, atk: 38, aspd: 0.72, range: 3, manaMax: 60, armor: 12,
-      abName: 'Bloom Pulse', abDesc: 'Heals lowest-HP ally for 240 and grants +20 Mana.',
-      abType: 'heal_ally', abVal: 240, abVal2: 20,
-      pal: ['#10b981', '#f9a8d4', '#ecfdf5'], shape: 'staff' },
-
-    { id: 'forge_squire', name: 'Forge Squire', cost: 1, role: 'melee', traits: ['ironclad', 'ember'],
+    { id: 'forge_squire', title: 'Melee Warrior', name: 'Forge Squire', cost: 1, role: 'melee', traits: ['ironclad', 'ember'],
       hp: 580, atk: 54, aspd: 0.76, range: 1, manaMax: 65, armor: 18,
       abName: 'Anvil Bash', abDesc: 'Smashes target for 165 damage and stuns for 1.1s.',
       abType: 'stun_hit', abVal: 165, abVal2: 1.1,
       pal: ['#b45309', '#fb923c', '#94a3b8'], shape: 'hammer' },
 
     // Cost 2 (5)
+    { id: 'rime_archer', title: 'Archer', name: 'Rime Archer', cost: 1, role: 'ranged', traits: ['frost', 'storm'],
+      hp: 420, atk: 52, aspd: 0.85, range: 4, manaMax: 60, armor: 10,
+      abName: 'Hail Volley', abDesc: 'Fires 3 frost arrows dealing 95 damage each.',
+      abType: 'multi_shot', abVal: 95, abVal2: 3,
+      pal: ['#0284c7', '#bae6fd', '#facc15'], shape: 'bow' },
+    { id: 'pyre_mystic', title: 'Fire Mage', name: 'Pyre Mystic', cost: 2, role: 'ranged', traits: ['ember', 'aether'],
+      hp: 490, atk: 60, aspd: 0.80, range: 4, manaMax: 65, armor: 12,
+      abName: 'Solar Orb', abDesc: 'Hurls an orb exploding for 185 AoE damage around target.',
+      abType: 'aoe_target', abVal: 185, abVal2: 2,
+      pal: ['#dc2626', '#f472b6', '#fef08a'], shape: 'orb' },
+    { id: 'cryo_sage', title: 'Frost Mage', name: 'Cryo Sage', cost: 3, role: 'support', traits: ['frost', 'aether'],
+      hp: 620, atk: 58, aspd: 0.78, range: 3, manaMax: 65, armor: 16,
+      abName: 'Blizzard Ward', abDesc: 'Shields 3 weakest allies for 270 and deals 120 AoE frost.',
+      abType: 'team_shield', abVal: 270, abVal2: 120,
+      pal: ['#0369a1', '#f472b6', '#bae6fd'], shape: 'staff' },
+
+    // Cost 4 (4)
+    { id: 'bramble_guard', title: 'Guardian', name: 'Bramble Guard', cost: 1, role: 'tank', traits: ['ironclad', 'verdant'],
+      hp: 680, atk: 42, aspd: 0.68, range: 1, manaMax: 70, armor: 22,
+      abName: 'Thorn Bulwark', abDesc: 'Gains 260 Shield and damages adjacent foes for 95.',
+      abType: 'shield_nova', abVal: 260, abVal2: 95,
+      pal: ['#4b7f52', '#95d5b2', '#64748b'], shape: 'shield' },
+    { id: 'mote_acolyte', title: 'Bard', name: 'Mote Bard', cost: 1, role: 'support', traits: ['aether', 'verdant'],
+      hp: 450, atk: 38, aspd: 0.72, range: 3, manaMax: 60, armor: 12,
+      abName: 'Bloom Pulse', abDesc: 'Heals lowest-HP ally for 240 and grants +20 Mana.',
+      abType: 'heal_ally', abVal: 240, abVal2: 20,
+      pal: ['#10b981', '#f9a8d4', '#ecfdf5'], shape: 'staff' },
+    { id: 'cinder_imp', title: 'Assassin', name: 'Cinder Assassin', cost: 1, role: 'assassin', traits: ['ember', 'shadow'],
+      hp: 430, atk: 58, aspd: 0.92, range: 1, manaMax: 55, armor: 10,
+      abName: 'Spark Shiv', abDesc: 'Backstabs target for 175 fire damage.',
+      abType: 'single_burst', abVal: 175, abVal2: 0,
+      pal: ['#ea580c', '#fde047', '#3b0764'], shape: 'dagger' },
+    { id: 'volt_striker', title: 'Lightning Caster', name: 'Volt Striker', cost: 2, role: 'assassin', traits: ['storm', 'shadow'],
+      hp: 520, atk: 70, aspd: 0.98, range: 1, manaMax: 55, armor: 12,
+      abName: 'Arc Blink', abDesc: 'Strikes target for 220 lightning damage and chains to 1 foe.',
+      abType: 'chain_hit', abVal: 220, abVal2: 2,
+      pal: ['#7e22ce', '#fde047', '#e9d5ff'], shape: 'dagger' },
+    { id: 'tempest_oracle', title: 'Sniper', name: 'Tempest Sniper', cost: 4, role: 'ranged', traits: ['storm', 'aether'],
+      hp: 720, atk: 88, aspd: 0.92, range: 4, manaMax: 65, armor: 16,
+      unlockCost: 65,
+      abName: 'Skyfall Chain', abDesc: 'Calls 5 lightning bolts onto foes for 190 damage each.',
+      abType: 'multi_shot', abVal: 190, abVal2: 5,
+      pal: ['#4338ca', '#facc15', '#f9a8d4'], shape: 'orb' },
+
+    // Cost 5 (2)
+    { id: 'blight_reaper', title: 'Poison', name: 'Blight Witch', cost: 5, role: 'melee', traits: ['shadow', 'verdant'],
+      hp: 1220, atk: 116, aspd: 0.96, range: 1, manaMax: 65, armor: 26,
+      abName: 'Soul Harvest', abDesc: 'Wide scythe sweep for 340 AoE damage, healing self for 45% dealt.',
+      abType: 'drain_nova', abVal: 340, abVal2: 0.45,
+      pal: ['#064e3b', '#c084fc', '#34d399'], shape: 'lance' },
+    { id: 'ember_druid', title: 'Summoner', name: 'Grove Summoner', cost: 3, role: 'support', traits: ['ember', 'verdant'],
+      hp: 640, atk: 56, aspd: 0.78, range: 3, manaMax: 65, armor: 16,
+      abName: 'Wildfire Mend', abDesc: 'Heals 3 lowest allies for 230 and burns nearest foe for 150.',
+      abType: 'team_heal', abVal: 230, abVal2: 3,
+      pal: ['#c2410c', '#4ade80', '#fed7aa'], shape: 'staff' },
+    { id: 'cinder_colossus', title: 'Bomber', name: 'Cinder Bomber', cost: 5, role: 'melee', traits: ['ember', 'frost'],
+      hp: 1380, atk: 108, aspd: 0.82, range: 1, manaMax: 75, armor: 34,
+      unlockCost: 100,
+      abName: 'Thermal Shatter', abDesc: 'Fire-and-ice nova dealing 380 AoE damage and stunning 1.5s.',
+      abType: 'aoe_self_stun', abVal: 380, abVal2: 1.5,
+      pal: ['#dc2626', '#38bdf8', '#fef08a'], shape: 'hammer' }
+  ];
+
+  // v1.5: heroes removed from the roster. Kept only so old saves and boss art can be mapped safely.
+  const LEGACY_TROOPS = [
     { id: 'glacier_knight', name: 'Glacier Knight', cost: 2, role: 'tank', traits: ['ironclad', 'frost'],
       hp: 820, atk: 50, aspd: 0.68, range: 1, manaMax: 75, armor: 28,
       abName: 'Permafrost Slam', abDesc: 'Deals 155 frost AoE to nearby foes and chills them.',
       abType: 'aoe_self', abVal: 155, abVal2: 1.0,
       pal: ['#1d4ed8', '#93c5fd', '#e0f2fe'], shape: 'shield' },
-
-    { id: 'volt_striker', name: 'Volt Striker', cost: 2, role: 'assassin', traits: ['storm', 'shadow'],
-      hp: 520, atk: 70, aspd: 0.98, range: 1, manaMax: 55, armor: 12,
-      abName: 'Arc Blink', abDesc: 'Strikes target for 220 lightning damage and chains to 1 foe.',
-      abType: 'chain_hit', abVal: 220, abVal2: 2,
-      pal: ['#7e22ce', '#fde047', '#e9d5ff'], shape: 'dagger' },
-
-    { id: 'pyre_mystic', name: 'Pyre Mystic', cost: 2, role: 'ranged', traits: ['ember', 'aether'],
-      hp: 490, atk: 60, aspd: 0.80, range: 4, manaMax: 65, armor: 12,
-      abName: 'Solar Orb', abDesc: 'Hurls an orb exploding for 185 AoE damage around target.',
-      abType: 'aoe_target', abVal: 185, abVal2: 2,
-      pal: ['#dc2626', '#f472b6', '#fef08a'], shape: 'orb' },
-
     { id: 'moss_warden', name: 'Moss Warden', cost: 2, role: 'tank', traits: ['frost', 'verdant'],
       hp: 790, atk: 48, aspd: 0.70, range: 1, manaMax: 70, armor: 24,
       abName: 'Root Cage', abDesc: 'Heals self for 260 and roots 2 nearest foes for 1.2s.',
       abType: 'self_heal_stun', abVal: 260, abVal2: 1.2,
       pal: ['#047857', '#67e8f9', '#a7f3d0'], shape: 'hammer' },
-
     { id: 'gale_ranger', name: 'Gale Ranger', cost: 2, role: 'ranged', traits: ['storm', 'verdant'],
       hp: 510, atk: 62, aspd: 0.94, range: 4, manaMax: 60, armor: 12,
       abName: 'Wind Barrage', abDesc: 'Fires 4 rapid bolts dealing 85 damage each.',
@@ -164,75 +152,52 @@
       abName: 'Tesla Dome', abDesc: 'Gains 380 Shield and zaps up to 3 nearby foes for 155.',
       abType: 'shield_nova', abVal: 380, abVal2: 155,
       pal: ['#334155', '#facc15', '#38bdf8'], shape: 'shield' },
-
     { id: 'dusk_stalker', name: 'Dusk Stalker', cost: 3, role: 'assassin', traits: ['frost', 'shadow'],
       hp: 640, atk: 82, aspd: 1.00, range: 1, manaMax: 55, armor: 14,
       abName: 'Shade Fang', abDesc: 'Rends target for 275 damage and freezes them for 1.3s.',
       abType: 'stun_hit', abVal: 275, abVal2: 1.3,
       pal: ['#312e81', '#67e8f9', '#c084fc'], shape: 'dagger' },
-
-    { id: 'ember_druid', name: 'Ember Druid', cost: 3, role: 'support', traits: ['ember', 'verdant'],
-      hp: 640, atk: 56, aspd: 0.78, range: 3, manaMax: 65, armor: 16,
-      abName: 'Wildfire Mend', abDesc: 'Heals 3 lowest allies for 230 and burns nearest foe for 150.',
-      abType: 'team_heal', abVal: 230, abVal2: 3,
-      pal: ['#c2410c', '#4ade80', '#fed7aa'], shape: 'staff' },
-
     { id: 'void_scribe', name: 'Void Scribe', cost: 3, role: 'ranged', traits: ['shadow', 'aether'],
       hp: 590, atk: 76, aspd: 0.86, range: 4, manaMax: 60, armor: 14,
       abName: 'Rift Lance', abDesc: 'Fires a piercing lance hitting up to 3 foes for 220 damage.',
       abType: 'chain_hit', abVal: 220, abVal2: 3,
       pal: ['#581c87', '#f472b6', '#e9d5ff'], shape: 'orb' },
-
-    { id: 'cryo_sage', name: 'Cryo Sage', cost: 3, role: 'support', traits: ['frost', 'aether'],
-      hp: 620, atk: 58, aspd: 0.78, range: 3, manaMax: 65, armor: 16,
-      abName: 'Blizzard Ward', abDesc: 'Shields 3 weakest allies for 270 and deals 120 AoE frost.',
-      abType: 'team_shield', abVal: 270, abVal2: 120,
-      pal: ['#0369a1', '#f472b6', '#bae6fd'], shape: 'staff' },
-
-    // Cost 4 (4)
     { id: 'obsidian_golem', name: 'Obsidian Golem', cost: 4, role: 'tank', traits: ['ironclad', 'shadow'],
       hp: 1180, atk: 74, aspd: 0.70, range: 1, manaMax: 80, armor: 38,
       abName: 'Gravity Crush', abDesc: 'Slams the ground for 250 AoE damage and stuns nearby foes 1.2s.',
       abType: 'aoe_self_stun', abVal: 250, abVal2: 1.2,
       pal: ['#1e1b4b', '#a855f7', '#64748b'], shape: 'hammer' },
-
     { id: 'sunflare_lancer', name: 'Sunflare Lancer', cost: 4, role: 'melee', traits: ['ember', 'storm'],
       hp: 940, atk: 94, aspd: 0.92, range: 1, manaMax: 65, armor: 24,
       abName: 'Supernova Thrust', abDesc: 'Blazing thrust dealing 310 damage to target and 190 to adjacent foes.',
       abType: 'aoe_target', abVal: 310, abVal2: 2,
       pal: ['#ea580c', '#fde047', '#fff7ed'], shape: 'lance' },
-
     { id: 'aegis_templar', name: 'Aegis Templar', cost: 4, role: 'tank', traits: ['ironclad', 'aether'],
       hp: 1140, atk: 68, aspd: 0.74, range: 1, manaMax: 80, armor: 36,
       unlockCost: 35,
       abName: 'Runic Sanctuary', abDesc: 'Grants all allies 280 Shield and +15 Mana.',
       abType: 'team_shield', abVal: 280, abVal2: 110,
       pal: ['#2563eb', '#f472b6', '#fde68a'], shape: 'shield' },
-
-    { id: 'tempest_oracle', name: 'Tempest Oracle', cost: 4, role: 'ranged', traits: ['storm', 'aether'],
-      hp: 720, atk: 88, aspd: 0.92, range: 4, manaMax: 65, armor: 16,
-      unlockCost: 65,
-      abName: 'Skyfall Chain', abDesc: 'Calls 5 lightning bolts onto foes for 190 damage each.',
-      abType: 'multi_shot', abVal: 190, abVal2: 5,
-      pal: ['#4338ca', '#facc15', '#f9a8d4'], shape: 'orb' },
-
-    // Cost 5 (2)
-    { id: 'blight_reaper', name: 'Blight Reaper', cost: 5, role: 'melee', traits: ['shadow', 'verdant'],
-      hp: 1220, atk: 116, aspd: 0.96, range: 1, manaMax: 65, armor: 26,
-      abName: 'Soul Harvest', abDesc: 'Wide scythe sweep for 340 AoE damage, healing self for 45% dealt.',
-      abType: 'drain_nova', abVal: 340, abVal2: 0.45,
-      pal: ['#064e3b', '#c084fc', '#34d399'], shape: 'lance' },
-
-    { id: 'cinder_colossus', name: 'Cinder Colossus', cost: 5, role: 'melee', traits: ['ember', 'frost'],
-      hp: 1380, atk: 108, aspd: 0.82, range: 1, manaMax: 75, armor: 34,
-      unlockCost: 100,
-      abName: 'Thermal Shatter', abDesc: 'Fire-and-ice nova dealing 380 AoE damage and stunning 1.5s.',
-      abType: 'aoe_self_stun', abVal: 380, abVal2: 1.5,
-      pal: ['#dc2626', '#38bdf8', '#fef08a'], shape: 'hammer' }
   ];
 
   const TROOP_MAP = {};
   TROOPS.forEach(t => { TROOP_MAP[t.id] = t; });
+  const LEGACY_TROOP_MAP = {};
+  LEGACY_TROOPS.forEach(t => { LEGACY_TROOP_MAP[t.id] = t; TROOP_MAP[t.id] = t; });
+
+  // v1.5 migration map: each cut hero becomes its closest remaining hero.
+  const HERO_REMAP = {
+    glacier_knight: 'bramble_guard',   // ice tank -> Guardian
+    moss_warden: 'cryo_sage',          // root/slow tank -> Frost Mage
+    gale_ranger: 'rime_archer',        // multi-arrow ranger -> Archer
+    coil_sentinel: 'volt_striker',     // tesla arcs -> Lightning Caster
+    dusk_stalker: 'cinder_imp',        // crit boss hunter -> Assassin
+    void_scribe: 'tempest_oracle',     // piercing lance -> Sniper
+    obsidian_golem: 'bramble_guard',   // heavy tank -> Guardian
+    sunflare_lancer: 'forge_squire',   // melee lancer -> Melee Warrior
+    aegis_templar: 'bramble_guard'     // aura support -> Guardian
+  };
+  function remapHeroId(id) { return HERO_REMAP[id] || id; }
 
   // Forged Items (dropped from Bosses, Draft picks, and milestone rounds)
   const ITEMS = [
@@ -291,31 +256,27 @@
     10: [ 8, 12, 20, 32, 28]
   };
 
-  // Coherent AI trait comps for the 50-round campaign + endless
+  // v1.5: enemy teams built from the 12-hero roster
   const AI_ARCHETYPES = [
-    { id: 'iron_vanguard', name: 'Ironclad Vanguard', trait: 'ironclad',
-      pool: ['bramble_guard', 'forge_squire', 'glacier_knight', 'coil_sentinel', 'obsidian_golem', 'aegis_templar'] },
-    { id: 'ember_cabal',   name: 'Ember Cabal',       trait: 'ember',
-      pool: ['forge_squire', 'cinder_imp', 'pyre_mystic', 'ember_druid', 'sunflare_lancer', 'cinder_colossus'] },
-    { id: 'frost_legion',  name: 'Frost Legion',      trait: 'frost',
-      pool: ['rime_archer', 'glacier_knight', 'moss_warden', 'dusk_stalker', 'cryo_sage', 'cinder_colossus'] },
-    { id: 'storm_raiders', name: 'Storm Raiders',     trait: 'storm',
-      pool: ['rime_archer', 'volt_striker', 'gale_ranger', 'coil_sentinel', 'sunflare_lancer', 'tempest_oracle'] },
-    { id: 'shadow_guild',  name: 'Shadow Syndicate',  trait: 'shadow',
-      pool: ['cinder_imp', 'volt_striker', 'dusk_stalker', 'void_scribe', 'obsidian_golem', 'blight_reaper'] },
-    { id: 'verdant_grove', name: 'Verdant Grove',     trait: 'verdant',
-      pool: ['bramble_guard', 'mote_acolyte', 'moss_warden', 'gale_ranger', 'ember_druid', 'blight_reaper'] },
-    { id: 'aether_circle', name: 'Aether Conclave',   trait: 'aether',
-      pool: ['mote_acolyte', 'pyre_mystic', 'void_scribe', 'cryo_sage', 'aegis_templar', 'tempest_oracle'] }
+    { id: 'fighters', name: 'Fighter Squad', trait: 'fighters',
+      pool: ['bramble_guard', 'forge_squire', 'cinder_imp', 'forge_squire', 'bramble_guard', 'cinder_imp'] },
+    { id: 'magic',    name: 'Magic Circle',  trait: 'magic',
+      pool: ['pyre_mystic', 'cryo_sage', 'volt_striker', 'mote_acolyte', 'blight_reaper', 'cinder_colossus'] },
+    { id: 'shooters', name: 'Shooter Line',  trait: 'shooters',
+      pool: ['rime_archer', 'tempest_oracle', 'rime_archer', 'tempest_oracle', 'rime_archer', 'tempest_oracle'] },
+    { id: 'spirits',  name: 'Spirit Grove',  trait: 'magic',
+      pool: ['ember_druid', 'mote_acolyte', 'cryo_sage', 'ember_druid', 'blight_reaper', 'ember_druid'] },
+    { id: 'mixed',    name: 'Mixed Company', trait: 'fighters',
+      pool: ['forge_squire', 'rime_archer', 'pyre_mystic', 'volt_striker', 'bramble_guard', 'tempest_oracle'] }
   ];
 
   // Campaign Bosses (every 10 rounds; cycles with Endless scaling past 50)
   const BOSSES = [
-    { round: 10, name: 'Magma Warden',      trait: 'ember',    baseTroop: 'forge_squire',    title: 'Chapter 1 Boss', hpMult: 2.3, atkMult: 1.30, pal: ['#991b1b', '#fb923c', '#fef08a'] },
-    { round: 20, name: 'Glacier Matriarch', trait: 'frost',    baseTroop: 'glacier_knight',  title: 'Chapter 2 Boss', hpMult: 2.6, atkMult: 1.35, pal: ['#1e3a8a', '#38bdf8', '#e0f2fe'] },
-    { round: 30, name: 'Storm Archon',      trait: 'storm',    baseTroop: 'coil_sentinel',   title: 'Chapter 3 Boss', hpMult: 2.9, atkMult: 1.40, pal: ['#312e81', '#facc15', '#c084fc'] },
-    { round: 40, name: 'Void Sovereign',    trait: 'shadow',   baseTroop: 'obsidian_golem',  title: 'Chapter 4 Boss', hpMult: 3.1, atkMult: 1.45, pal: ['#1e1b4b', '#c084fc', '#f472b6'] },
-    { round: 50, name: 'Skyforge Emperor',  trait: 'ironclad', baseTroop: 'cinder_colossus', title: 'Final Campaign Boss', hpMult: 3.4, atkMult: 1.50, pal: ['#78350f', '#fbbf24', '#38bdf8'] }
+    { round: 10, name: 'Magma Warden',      trait: 'magic',    baseTroop: 'forge_squire',    title: 'Chapter 1 Boss', hpMult: 2.3, atkMult: 1.30, pal: ['#991b1b', '#fb923c', '#fef08a'] },
+    { round: 20, name: 'Glacier Matriarch', trait: 'magic',    baseTroop: 'glacier_knight',  title: 'Chapter 2 Boss', hpMult: 2.6, atkMult: 1.35, pal: ['#1e3a8a', '#38bdf8', '#e0f2fe'] },
+    { round: 30, name: 'Storm Archon',      trait: 'shooters',    baseTroop: 'coil_sentinel',   title: 'Chapter 3 Boss', hpMult: 2.9, atkMult: 1.40, pal: ['#312e81', '#facc15', '#c084fc'] },
+    { round: 40, name: 'Void Sovereign',    trait: 'fighters',   baseTroop: 'obsidian_golem',  title: 'Chapter 4 Boss', hpMult: 3.1, atkMult: 1.45, pal: ['#1e1b4b', '#c084fc', '#f472b6'] },
+    { round: 50, name: 'Skyforge Emperor',  trait: 'fighters', baseTroop: 'cinder_colossus', title: 'Final Campaign Boss', hpMult: 3.4, atkMult: 1.50, pal: ['#78350f', '#fbbf24', '#38bdf8'] }
   ];
 
   // Meta Upgrades (persistent between runs, bought with Rune Shards)
@@ -335,7 +296,7 @@
   };
 
   const api = {
-    VERSION, STORAGE_PREFIX, ROLES, TRAITS, TROOPS, TROOP_MAP,
+    VERSION, STORAGE_PREFIX, ROLES, TRAITS, TROOPS, TROOP_MAP, LEGACY_TROOPS, LEGACY_TROOP_MAP, HERO_REMAP, remapHeroId, traitGroupOf,
     ITEMS, ITEM_MAP, AUGMENTS, AUGMENT_MAP,
     LEVEL_XP, SHOP_ODDS, AI_ARCHETYPES, BOSSES, META_UPGRADES, STAR_MULT
   };

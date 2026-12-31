@@ -682,6 +682,30 @@
       }
     }
 
+    // 5b. Summoner spirits sitting on the path
+    for (const sp of (st.spirits || [])) {
+      const maxI = TD.TD_PATH.length - 1;
+      const cp = Math.max(0, Math.min(maxI, sp.pos));
+      const i0 = Math.floor(cp), i1 = Math.min(maxI, i0 + 1), f = cp - i0;
+      const a0 = TD.TD_PATH[i0], a1 = TD.TD_PATH[i1];
+      const pt = cellCenter(lay, a0[0] + (a1[0] - a0[0]) * f, a0[1] + (a1[1] - a0[1]) * f);
+      const bob = Math.sin(now * 5 + sp.pos) * cell * 0.06;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, sp.life / 0.6) * 0.9;
+      const g = ctx.createRadialGradient(pt.x, pt.y + bob, 1, pt.x, pt.y + bob, cell * 0.32);
+      g.addColorStop(0, 'rgba(240,253,244,0.95)');
+      g.addColorStop(0.5, 'rgba(134,239,172,0.75)');
+      g.addColorStop(1, 'rgba(34,197,94,0.15)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y + bob, cell * 0.36, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath(); ctx.arc(pt.x - cell * 0.06, pt.y + bob - cell * 0.02, cell * 0.025, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(pt.x + cell * 0.06, pt.y + bob - cell * 0.02, cell * 0.025, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#bbf7d0'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y + bob, cell * 0.26, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
     // 6. Draw Clean Generic Enemies + Imposing Bosses
     const enemies = st.enemies || [];
     let activeBoss = null;

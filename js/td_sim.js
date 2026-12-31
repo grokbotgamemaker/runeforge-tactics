@@ -60,6 +60,75 @@
     };
   }
 
+  // ---- v1.5 roster migration: cut heroes become their closest replacement ----
+  function migrateHeroMeta(m) {
+    if (!m || m.v15) return m;
+    m.v15 = true;
+    const R = D.HERO_REMAP;
+    const owned = Array.isArray(m.unlocked) ? m.unlocked : [];
+    const next = [];
+    for (const id of owned) {
+      const nid = R[id] || id;
+      if (!next.includes(nid)) next.push(nid);
+    }
+    // Heroes bought with shards: if the replacement is a level unlock the player has not reached, keep it anyway.
+    m.unlocked = next.filter(id => TD.HERO_UNLOCKS[id]);
+    if (Array.isArray(m.loadout)) {
+      // A hero in the saved loadout was owned, so its replacement stays available.
+      for (const id of m.loadout) {
+        const nid = D.remapHeroId(id);
+        if (D.HERO_REMAP[id] && TD.HERO_UNLOCKS[nid] && TD.HERO_UNLOCKS[nid].kind !== 'starter' && !m.unlocked.includes(nid)) m.unlocked.push(nid);
+      }
+      m.loadout = dedupeMapped(m.loadout);
+    }
+    return m;
+  }
+  function dedupeMapped(list) {
+    const out = [];
+    for (const id of list || []) {
+      const nid = D.remapHeroId(id);
+      if (TD.HERO_UNLOCKS[nid] && !out.includes(nid)) out.push(nid);
+    }
+    return out;
+  }
+  function migrateTdRun(run) {
+    if (!run || typeof run !== 'object') return run;
+    const R = D.remapHeroId;
+    if (Array.isArray(run.slots)) {
+      for (const h of run.slots) if (h && h.troopId) h.troopId = R(h.troopId);
+    }
+    if (Array.isArray(run.loadout)) {
+      const mapped = dedupeMapped(run.loadout);
+      for (const id of TD.STARTER_IDS) { if (mapped.length >= 5) break; if (!mapped.includes(id)) mapped.push(id); }
+      run.loadout = mapped.slice(0, 5);
+    }
+    if (run.powerUps && typeof run.powerUps === 'object') {
+      const pu = {};
+      for (const [id, list] of Object.entries(run.powerUps)) {
+        const nid = R(id);
+        pu[nid] = (pu[nid] || []).concat(Array.isArray(list) ? list : []);
+      }
+      run.powerUps = pu;
+    }
+    if (Array.isArray(run.powerUpOffer)) {
+      for (const o of run.powerUpOffer) if (o && o.troopId) o.troopId = R(o.troopId);
+    }
+    const ch = run.pendingChoice;
+    if (ch) {
+      if (ch.troopId) ch.troopId = R(ch.troopId);
+      if (Array.isArray(ch.options)) for (const o of ch.options) if (o && o.troopId) o.troopId = R(o.troopId);
+    }
+    return run;
+  }
+  function migrateSkyforgeRun(run) {
+    if (!run || typeof run !== 'object') return run;
+    const fix = u => { if (u && u.troopId) u.troopId = D.remapHeroId(u.troopId); };
+    if (Array.isArray(run.board)) run.board.forEach(fix);
+    if (Array.isArray(run.bench)) run.bench.forEach(fix);
+    if (Array.isArray(run.shop)) run.shop.forEach(fix);
+    return run;
+  }
+
   function ensureTdMeta(meta) {
     const m = meta || S.defaultMeta();
     if (!m.tdBestWave) m.tdBestWave = 0;
@@ -92,6 +161,8 @@
     if (typeof m.levelsCleared !== 'number') m.levelsCleared = 0;
     if (!m.levelStars || typeof m.levelStars !== 'object') m.levelStars = {};
     if (!m.levelBest || typeof m.levelBest !== 'object') m.levelBest = {};
+
+    migrateHeroMeta(m);
 
     if (!Array.isArray(m.loadout) || m.loadout.length !== 5) {
       m.loadout = TD.STARTER_IDS.slice(0, 5);
@@ -451,14 +522,15 @@
   function computeHeroStats(run, slotIdx, cachedTraits) {
     const h = run.slots[slotIdx];
     if (!h) return null;
+    if (!TD.TD_SPECS[h.troopId]) h.troopId = D.remapHeroId(h.troopId);
     const tr = D.TROOP_MAP[h.troopId];
-    const spec = TD.TD_SPECS[h.troopId];
+    const spec = TD.TD_SPECS[h.troopId] || TD.TD_SPECS.forge_squire;
     const tierDef = TD.TD_TIERS[h.tier] || TD.TD_TIERS[1];
     const traits = cachedTraits || S.computeTraits(run.slots.filter(Boolean), []);
     const traitMult = 1 + tdAugVal(run, 'traitBoost');
 
     const up = (run.metaSnap && run.metaSnap.upgrades) || {};
-    let dmgMult = tierDef.dmgMult * (1 + tdAugVal(run, 'allDmg'));
+    let dmgMult = tierDef.dmgMult * 1.24 * (1 + tdAugVal(run, 'allDmg')); // v1.5: replaces the old trait damage so the level curve holds
     let squadCopies = 0;
     for (const o of run.slots) if (o && o.troopId === h.troopId) squadCopies++;
     const squadBonus = Math.min(TD.SQUAD_MAX, Math.max(0, squadCopies - 1) * TD.SQUAD_BONUS);
@@ -505,15 +577,13 @@
     dmgMult *= (1 + puDmgAdd);
     aspdMult *= (1 + puAspdAdd);
 
-    // Active Trait bonuses
-    const act = traits.active;
-    if (act.ember && tr.traits.includes('ember')) dmgMult *= (1 + act.ember.atkPct * traitMult);
-    if (act.storm && tr.traits.includes('storm')) aspdMult *= (1 + act.storm.aspd * traitMult);
-    if (act.shadow && tr.traits.includes('shadow')) { crit += act.shadow.crit * traitMult; critDmg += act.shadow.critDmg * traitMult; }
-    if (act.frost && tr.traits.includes('frost')) slowBonus += act.frost.slow * 0.4 * traitMult;
-    if (act.aether) dmgMult *= (1 + act.aether.apPct * (tr.traits.includes('aether') ? 0.65 : 0.30) * traitMult);
-    if (act.ironclad && tr.traits.includes('ironclad')) dmgMult *= (1 + act.ironclad.armor * 0.004 * traitMult);
-    if (act.verdant) aspdMult *= (1 + act.verdant.regen * 2.2 * traitMult);
+    // v1.5 Team Bonuses (Fighters / Shooters / Magic)
+    const grp = D.traitGroupOf(h.troopId);
+    const tb = grp && traits.active ? traits.active[grp] : null;
+    if (tb) {
+      if (tb.dmgPct) dmgMult *= (1 + tb.dmgPct * traitMult);
+      if (tb.aspdPct) aspdMult *= (1 + tb.aspdPct * traitMult);
+    }
 
     // Neighbor Aura buffs (adjacent build slots within distance <= 2.1 grid units)
     const [sc, sr] = TD.TD_SLOTS[slotIdx];
@@ -522,6 +592,7 @@
       if (j === slotIdx || !run.slots[j]) continue;
       const nh = run.slots[j];
       const nSpec = TD.TD_SPECS[nh.troopId];
+      if (!nSpec) continue;
       if (!nSpec.auraAtk && !nSpec.auraAspd && !nSpec.auraCrit) continue;
       const [nc, nr] = TD.TD_SLOTS[j];
       if (Math.hypot(sc - nc, sr - nr) <= 2.15) {
@@ -544,7 +615,11 @@
       range: spec.range * rangeMult,
       crit, critDmg,
       proj: (spec.proj || 1) + extraProj + (tierDef.extraTargets || 0),
-      armorPierce: tierDef.armorPierce || 0,
+      armorPierce: Math.max(tierDef.armorPierce || 0, spec.armorPierce || 0),
+      targetStrongest: !!spec.targetStrongest,
+      poison: Math.round((spec.poison || 0) * burnMult * tierDef.dmgMult),
+      curse: spec.curse || 0,
+      summonDmg: Math.round((spec.summonDmg || 0) * dmgMult),
       squadCopies, squadBonus, rallyBonus,
       aoe: (spec.aoe || 0) * aoeMult * (1 + 0.12 * (tierDef.extraTargets || 0)),
       chains: (spec.chains || 0) + extraChain,
@@ -661,6 +736,7 @@
       this.spawnIdx = 0;
       this.enemies = [];
       this.events = [];
+      this.spirits = [];
       this.heroState = new Array(TD.TD_SLOTS.length).fill(null).map(() => ({ cd: 0.1, hits: 0 }));
       this._eid = 0;
       this.coreHits = 0;
@@ -727,6 +803,7 @@
       }
 
       const effArmor = Math.max(0, e.armor * (1 - e.shred) * (1 - ((st && st.armorPierce) || 0)));
+      if (e.curseT > 0) dmg *= (1 + (e.curseAmt || 0));
       dmg *= 100 / (100 + effArmor);
       dmg = Math.max(1, Math.round(dmg));
 
@@ -775,6 +852,8 @@
       if (st.burn > 0) { e.burnT = 3.0; e.burnDps = Math.max(e.burnDps, st.burn / 3.0); }
       if (st.armorShred > 0) e.shred = Math.max(e.shred, st.armorShred);
       if (st.antiHeal) e.antiHealT = 4.0;
+      if (st.poison > 0) { e.poisonT = 4.0; e.poisonDps = Math.max(e.poisonDps || 0, st.poison / 4.0); }
+      if (st.curse > 0) { e.curseT = 4.0; e.curseAmt = Math.max(e.curseAmt || 0, st.curse); }
     }
 
     step(dt) {
@@ -797,6 +876,12 @@
           this._damageEnemy(e, e.burnDps * dt, null, true);
           if (!e.alive) continue;
         }
+        if (e.poisonT > 0) {
+          e.poisonT -= dt;
+          this._damageEnemy(e, e.poisonDps * dt, null, true);
+          if (!e.alive) continue;
+        }
+        if (e.curseT > 0) e.curseT = Math.max(0, e.curseT - dt);
         if (e.slowT > 0) { e.slowT -= dt; if (e.slowT <= 0) e.slowAmt = 0; }
         if (e.stunT > 0) { e.stunT -= dt; continue; }
 
@@ -846,6 +931,7 @@
 
           // Sort by furthest along path (or highest HP for global sniper)
           if (st.kind === 'global') inRange.sort((a, b) => (b.flying ? 1e9 : 0) + b.hp - ((a.flying ? 1e9 : 0) + a.hp));
+          else if (st.targetStrongest) inRange.sort((a, b) => (b.hp + b.shield) - (a.hp + a.shield));
           else inRange.sort((a, b) => b.pathPos - a.pathPos);
 
           hs.hits++;
@@ -875,6 +961,18 @@
               this._applyOnHit(t, st);
               px = t.x; py = t.y;
             });
+          } else if (st.kind === 'summon') {
+            const primary = inRange[0];
+            this._damageEnemy(primary, st.dmg, st, false);
+            this.events.push({ type: 'proj', x1: hc, y1: hr, x2: primary.x, y2: primary.y, color: col, ...vMeta });
+            const mine = this.spirits.filter(sp => sp.slot === i);
+            if (mine.length >= 2) {
+              // Refresh the oldest spirit instead of flooding the path
+              mine.sort((a, b) => a.life - b.life)[0].life = 6.0;
+            } else {
+              this.spirits.push({ slot: i, pos: Math.max(0, primary.pathPos - 0.3), life: 6.0, cd: 0.2, dmg: st.summonDmg, tier: h.tier });
+            }
+            this.events.push({ type: 'nova', x: primary.x, y: primary.y, color: '#86efac', radius: 0.8, ...vMeta });
           } else if (st.kind === 'beam') {
             const targets = inRange.slice(0, Math.max(2, st.pierce) + ((TD.TD_TIERS[h.tier] || {}).extraTargets || 0));
             for (const t of targets) {
@@ -898,10 +996,33 @@
         }
       }
 
+      this._stepSpirits(dt);
+
       const anyAlive = this.enemies.some(e => e.alive);
       if (this.run.hp <= 0 || (this.spawnIdx >= this.waveData.spawns.length && !anyAlive)) {
         this.done = true;
       }
+    }
+
+    _stepSpirits(dt) {
+      if (!this.spirits.length) return;
+      for (const sp of this.spirits) {
+        sp.life -= dt;
+        sp.cd -= dt;
+        if (sp.life <= 0 || sp.cd > 0) continue;
+        const pt = this._enemyPos(sp.pos);
+        let best = null, bestD = 1.6;
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const d = Math.hypot(e.x - pt.x, e.y - pt.y);
+          if (d <= bestD) { bestD = d; best = e; }
+        }
+        if (!best) { sp.cd = 0.15; continue; }
+        sp.cd = 0.9;
+        this._damageEnemy(best, sp.dmg, null, false);
+        this.events.push({ type: 'proj', x1: pt.x, y1: pt.y, x2: best.x, y2: best.y, color: '#86efac', shape: 'orb', slot: -1 });
+      }
+      this.spirits = this.spirits.filter(sp => sp.life > 0);
     }
 
     runToEnd() {
@@ -972,7 +1093,7 @@
   }
 
   const api = {
-    ensureTdMeta, isHeroUnlocked, getUnlockProgress, checkUnlocks,
+    ensureTdMeta, migrateTdRun, migrateSkyforgeRun, isHeroUnlocked, getUnlockProgress, checkUnlocks,
     tdAugVal, createTdRun, getSummonCost, getPowerUpCost, getRerollOfferCost,
     summonHero, upgradeSummonOdds, mergeOrMove, sellHero, heroDps, boardPower, previewMerge, tierPerks,
     rollPowerUpOffer, buyPowerUp, makeHeroPowerUpChoice, makeTdAugmentChoice, applyTdChoice,
