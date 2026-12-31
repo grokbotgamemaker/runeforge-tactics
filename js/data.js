@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
 
-  const VERSION = 'v1.5';
+  const VERSION = 'v1.6';
   const STORAGE_PREFIX = 'rft_';
 
   const ROLES = {
