@@ -399,18 +399,16 @@
     return true;
   }
 
+  // v1.5: Team Bonuses. Count different heroes from each group (Fighters, Shooters, Magic).
   function computeTraits(units, augments) {
-    const seenByTrait = {};
-    for (const id of Object.keys(D.TRAITS)) seenByTrait[id] = new Set();
+    const seen = {};
+    for (const id of Object.keys(D.TRAITS)) seen[id] = new Set();
     for (const u of units) {
-      const tr = D.TROOP_MAP[u.troopId];
-      if (!tr) continue;
-      for (const tid of tr.traits) seenByTrait[tid].add(tr.id);
+      const g = D.traitGroupOf(D.remapHeroId(u.troopId));
+      if (g && seen[g]) seen[g].add(D.remapHeroId(u.troopId));
     }
     const counts = {};
-    for (const id of Object.keys(D.TRAITS)) counts[id] = seenByTrait[id].size;
-
-    // Runic Crest augment: +1 to top active trait
+    for (const id of Object.keys(D.TRAITS)) counts[id] = seen[id].size;
     let crestBonus = 0;
     if (augments) {
       for (const a of augments) {
@@ -424,14 +422,10 @@
       }
       if (bestId) counts[bestId] += crestBonus;
     }
-
     const active = {};
     for (const id of Object.keys(D.TRAITS)) {
-      const def = D.TRAITS[id];
       let tier = null;
-      for (const t of def.tiers) {
-        if (counts[id] >= t.need) tier = t;
-      }
+      for (const t of D.TRAITS[id].tiers) if (counts[id] >= t.need) tier = t;
       active[id] = tier;
     }
     return { counts, active };
@@ -563,7 +557,7 @@
         sparks: bonusSparks,
         name: tr.name + ' + ' + it.name,
         icon: it.icon,
-        desc: `${tr.cost}⚡ ${tr.name} (${tr.traits.map(x => D.TRAITS[x].icon).join('')}) + ${it.name} (${it.desc}) + ${bonusSparks}⚡`
+        desc: `${tr.cost}⚡ ${tr.name} (${(D.TRAITS[D.traitGroupOf(tr.id)] || { icon: '' }).icon}) + ${it.name} (${it.desc}) + ${bonusSparks}⚡`
       });
     }
     return {
@@ -650,41 +644,13 @@
       abMult *= 1.35;
     }
 
-    // Trait bonuses
+    // v1.5 Team Bonuses
     const act = traits.active;
-    if (act.ironclad && tr.traits.includes('ironclad')) {
-      armor += act.ironclad.armor;
-      shield += act.ironclad.shield;
-      thorns += act.ironclad.thorns;
-    }
-    if (act.ember && tr.traits.includes('ember')) {
-      atkMult *= (1 + act.ember.atkPct);
-      burnDmg += act.ember.burn;
-      emberBoom += act.ember.boom;
-    }
-    if (act.frost && tr.traits.includes('frost')) {
-      hpMult *= (1 + act.frost.hpPct);
-      chillSlow = Math.max(chillSlow, act.frost.slow);
-      freezeEvery = act.frost.freezeEvery;
-    }
-    if (act.storm && tr.traits.includes('storm')) {
-      aspdMult += act.storm.aspd;
-      stormBolts = act.storm.bolts;
-      stormDmg = act.storm.boltDmg;
-    }
-    if (act.shadow && tr.traits.includes('shadow')) {
-      crit += act.shadow.crit;
-      critDmg += act.shadow.critDmg;
-      vamp += act.shadow.vamp;
-    }
-    if (act.aether) {
-      const dbl = tr.traits.includes('aether') ? 1.0 : 0.5;
-      manaMult += act.aether.manaPct * dbl;
-      abMult *= (1 + act.aether.apPct * dbl);
-    }
-    if (act.verdant) {
-      if (tr.traits.includes('verdant')) regen += act.verdant.regen;
-      drAboveHalf = Math.max(drAboveHalf, act.verdant.drAboveHalf);
+    const grp = D.traitGroupOf(D.remapHeroId(tr.id));
+    if (grp && act[grp]) {
+      const t = act[grp];
+      if (t.dmgPct) atkMult *= (1 + t.dmgPct);
+      if (t.aspdPct) aspdMult += t.aspdPct;
     }
 
     // Player augments + meta upgrades

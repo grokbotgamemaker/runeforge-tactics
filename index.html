@@ -462,6 +462,17 @@
   @keyframes confettiFall { 0% { transform: translateY(0) rotate(0); opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(760px) rotate(540deg); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .merge-zoom { animation: none; } }
   #tdBtnTraits.hidden, #tdTraitStrip.hidden { display: none !important; }
+
+  /* v1.5 roster grid */
+  .roster-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .roster-card { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 8px 4px; border-radius: 12px; border: 1px solid rgba(148,163,184,.25); background: rgba(15,23,42,.6); }
+  .roster-card.active { border-color: #4ade80; box-shadow: 0 0 0 1px rgba(74,222,128,.5) inset; }
+  .roster-card.locked { opacity: .72; }
+  .roster-name { font-size: 12px; line-height: 1.15; }
+  .roster-job { font-size: 11px; color: #cbd5e1; line-height: 1.2; min-height: 26px; }
+  .roster-card .role-pill { font-size: 11px; }
+  .roster-card button { font-size: 12px; padding: 4px 8px; min-height: 30px; }
+  .roster-card .tpill { font-size: 10px; }
 </style>
 </head>
 <body>
@@ -485,7 +496,7 @@
       <button id="btnMeta" class="gold">⚒️ Meta Forge</button>
       <button id="btnHow">❓ How to Play</button>
     </div>
-    <div class="menu-ver" id="mVer">RuneForge Tactics v1.4.1 · Offline Ready</div>
+    <div class="menu-ver" id="mVer">RuneForge Tactics v1.5 · Offline Ready</div>
   </div>
 </div>
 
@@ -498,7 +509,7 @@
     <button class="hud-btn" id="tdBtnPause" aria-label="TD Pause">☰</button>
   </div>
   <div class="strip">
-    <button class="tchip" id="tdBtnTraits" style="flex:0 0 auto">Traits</button>
+    <button class="tchip" id="tdBtnTraits" style="flex:0 0 auto">Teams</button>
     <div class="trait-scroll" id="tdTraitStrip"></div>
     <div class="wave-tag" id="tdWaveTag">Wave 1</div>
   </div>
@@ -534,7 +545,7 @@
 
   <!-- Trait & Wave Strip -->
   <div class="strip">
-    <button class="tchip" id="btnTraits" style="flex:0 0 auto">Traits</button>
+    <button class="tchip" id="btnTraits" style="flex:0 0 auto">Teams</button>
     <div class="trait-scroll" id="traitStrip"></div>
     <div class="wave-tag" id="waveTag">Wave 1</div>
   </div>

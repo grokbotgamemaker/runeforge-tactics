@@ -50,7 +50,7 @@
     if (window.RFT_APP && window.RFT_APP.syncMeta) window.RFT_APP.syncMeta();
   }
   function loadTdRun() {
-    try { const raw = localStorage.getItem(KEY_TD_RUN); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+    try { const raw = localStorage.getItem(KEY_TD_RUN); return raw ? TS.migrateTdRun(JSON.parse(raw)) : null; } catch (e) { return null; }
   }
   function saveTdRun() {
     try {
@@ -147,11 +147,14 @@
     SFX.tap();
     const saved = loadTdRun();
     if (!saved || saved.over) return openLevelSelect();
-    tdRun = saved;
+    tdRun = TS.migrateTdRun(saved);
     // Repair older or partial saves so the HUD never reads missing fields
     if (typeof tdRun.summonOddsLv !== 'number' || !TD.SUMMON_ODDS[tdRun.summonOddsLv]) tdRun.summonOddsLv = 1;
     if (!Array.isArray(tdRun.slots) || tdRun.slots.length !== 18) tdRun.slots = new Array(18).fill(null);
     if (!tdRun.powerUps || typeof tdRun.powerUps !== 'object') tdRun.powerUps = {};
+    if (!Array.isArray(tdRun.powerUpOffer)) tdRun.powerUpOffer = [];
+    if (!Array.isArray(tdRun.loadout) || !tdRun.loadout.length) tdRun.loadout = TD.STARTER_IDS.slice(0, 5);
+    if (!Array.isArray(tdRun.augments)) tdRun.augments = [];
     if (typeof tdRun.sparks !== 'number') tdRun.sparks = 0;
     enterTd();
   }
@@ -503,41 +506,29 @@
     const renderBody = () => {
       const topBar = `<div class="card-row active">
         <div class="row-top"><b>Summon Loadout (${sel.size}/5)</b><span style="color:var(--gold)">${m.shards} 💎</span></div>
-        <span style="font-size:12px;color:var(--muted)">Pick 5 unlocked heroes to appear in your Forge Defense summon pool.</span>
+        <span style="font-size:12px;color:var(--muted)">12 heroes, each with one job. Pick 5 for your summon pool. Tap a hero to see details.</span>
         ${launchAfter ? `<button id="rlStart" class="primary" ${sel.size !== 5 ? 'disabled' : ''}>🗺️ Choose a Level (${sel.size}/5)</button>` : ''}
       </div>`;
 
-      const ordered = [];
-      for (const fam of Object.values(TD.ROLE_FAMILIES)) {
-        ordered.push({ hd: fam });
-        for (const tr of D.TROOPS) if (TD.HERO_ROLES[tr.id] === fam.id) ordered.push({ tr });
-      }
-      const list = ordered.map(item => {
-        if (item.hd) return `<div class="fam-hd">${item.hd.icon} ${item.hd.name} <small>${item.hd.desc}</small></div>`;
-        const tr = item.tr;
+      const list = '<div class="roster-grid">' + D.TROOPS.map(tr => {
         const role = TD.heroRole(tr.id);
         const prog = TS.getUnlockProgress(tr.id, m);
-        const spec = TD.TD_SPECS[tr.id];
         const inPool = sel.has(tr.id);
         let rightBtn = '';
         if (prog.unlocked) {
           rightBtn = `<button data-rltog="${tr.id}" class="${inPool ? 'green' : ''}">${inPool ? '✓ In Pool' : 'Add'}</button>`;
-        } else if (prog.cost) {
-          rightBtn = `<button data-rlbuy="${tr.id}" class="gold" ${prog.canBuy ? '' : 'disabled'}>${prog.cost} 💎</button>`;
         } else {
-          rightBtn = `<span class="tpill">${prog.pct}%</span>`;
+          rightBtn = `<span class="tpill">🔒 ${prog.text}</span>`;
         }
-        return `<div class="card-row${inPool ? ' active' : ''}" style="${prog.unlocked ? '' : 'opacity:0.8'}">
-          <div class="hero-row">
-            <span class="roster-tap" data-rlshow="${tr.id}">${A.heroPortraitHTML(tr.id, 56, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}</span>
-            <div class="hero-row-info">
-              <div class="row-top"><b class="roster-tap" data-rlshow="${tr.id}">${prog.unlocked ? '' : '🔒 '}${tr.name} 🔍</b>${rightBtn}</div>
-              <div class="role-line"><span class="role-pill">${role.icon} ${role.name}</span><span class="range-pill range-${role.range.toLowerCase()}">📏 ${role.range} range</span></div>
-              <div style="font-size:12px;color:var(--muted)">${prog.unlocked ? role.desc : '🔒 How to unlock: ' + prog.text}</div>
-            </div>
-          </div>
+        return `<div class="roster-card${inPool ? ' active' : ''}${prog.unlocked ? '' : ' locked'}">
+          <span class="roster-tap" data-rlshow="${tr.id}">${A.heroPortraitHTML(tr.id, 64, { tier: inPool ? 3 : 1, locked: !prog.unlocked })}</span>
+          <b class="roster-tap roster-name" data-rlshow="${tr.id}">${tr.name}</b>
+          <span class="role-pill">${role.icon} ${role.name}</span>
+          <span class="roster-job">${role.desc}</span>
+          <span class="range-pill range-${role.range.toLowerCase()}">📏 ${role.range}</span>
+          ${rightBtn}
         </div>`;
-      }).join('');
+      }).join('') + '</div>';
 
       openModal('👥 Hero Roster & Loadout', topBar + list);
       $('modalBody').querySelectorAll('[data-rlshow]').forEach(el => {
@@ -596,7 +587,7 @@
         <button id="tdPShake">${fxOn('shake') ? '📳 Screen Shake: ON' : '📳 Screen Shake: OFF'}</button>
         <button id="tdPDmg">${fxOn('damageNumbers') ? '🔢 Damage Numbers: ON' : '🔢 Damage Numbers: OFF'}</button>
       </div>
-      <button id="tdPTraits" class="blue">🛡️ Trait Guide</button>
+      <button id="tdPTraits" class="blue">🧩 Team Bonuses</button>
       <button id="tdPHow">❓ How to Play</button>
       <button id="tdPSaveMenu">💾 Save &amp; Main Menu</button>
       <button id="tdPAbandon" class="danger">🏳️ End Run Now</button>
@@ -617,17 +608,19 @@
 
   function openTdTraitsModal(highlightId) {
     const tr = tdRun ? S.computeTraits(tdRun.slots.filter(Boolean), []) : { counts: {}, active: {} };
-    const html = Object.values(D.TRAITS).map(def => {
+    const html = '<div class="card-row active"><b>Team Bonuses</b><span>Put different heroes from the same team on your board to unlock a bonus.</span></div>' + Object.values(D.TRAITS).map(def => {
       const cnt = tr.counts[def.id] || 0;
       const act = tr.active[def.id];
       const pills = def.tiers.map(ti => `<span class="tpill${act && act.need === ti.need ? ' hit' : ''}">${ti.need}: ${ti.label}</span>`).join('');
+      const names = def.members.map(id => D.TROOP_MAP[id].name).join(', ');
       return `<div class="card-row${highlightId === def.id || act ? ' active' : ''}">
-        <div class="row-top"><b>${def.icon} ${def.name}</b><span style="color:var(--cyan);font-weight:800">${cnt} distinct on board</span></div>
+        <div class="row-top"><b>${def.icon} ${def.name}</b><span style="color:var(--cyan);font-weight:800">${cnt} on board</span></div>
         <div style="color:var(--muted);font-size:12px">${def.desc}</div>
+        <div style="font-size:12px">${names}</div>
         <div class="tier-pills">${pills}</div>
       </div>`;
-    }).join('');
-    openModal('Runic Traits (2 / 4 / 6)', html);
+    }).join('') + '<div class="card-row"><b>👥 Squad bonus</b><span>Each extra copy of the same hero gives that hero +12% damage (up to +48%).</span></div><div class="card-row"><b>🚩 Rally</b><span>9 or more heroes, with at least one Gold or higher: all heroes deal +15% damage.</span></div>';
+    openModal('Team Bonuses', html);
   }
 
   function celebrateLevelClear(done) {
@@ -994,6 +987,7 @@
         run: tdRun,
         isBoss: !!(waveSim && waveSim.waveData && waveSim.waveData.isBoss) || (tdRun.levelId && tdRun.levelId !== 'endless' ? tdRun.wave >= tdRun.levelWaves : tdRun.wave % 10 === 0),
         enemies: waveSim ? waveSim.enemies : [],
+        spirits: waveSim ? waveSim.spirits : [],
         selectedSlot,
         selStats,
         dragSlot: (dragSlot >= 0 && dragMoved) ? dragSlot : -1,

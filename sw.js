@@ -1,4 +1,4 @@
-const CACHE = 'rft-v6';
+const CACHE = 'rft-v7';
 const ASSETS = [
   './',
   './index.html',

@@ -82,7 +82,8 @@
     const TD = root.RFT_TD_DATA;
     const rr = TD && TD.heroRole ? TD.heroRole(troopId) : null;
     const roleTag = rr ? `${rr.icon} ${rr.name} · 📏 ${rr.range} range` : `${D.ROLES[tr.role].icon} ${D.ROLES[tr.role].name}`;
-    const traitTags = tr.traits.map(t => `${D.TRAITS[t].icon} ${D.TRAITS[t].name}`).join(' · ');
+    const tg = D.TRAITS[D.traitGroupOf(tr.id)];
+    const traitTags = tg ? `${tg.icon} ${tg.name} team` : '';
     return `
       <div class="hero-showcase${tierCls}" style="--sc1:${c1};--sc2:${c2}">
         <div class="showcase-glow"></div>
