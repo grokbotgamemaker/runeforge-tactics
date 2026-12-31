@@ -15,6 +15,24 @@
     return ctx;
   }
 
+  let noiseBuf = null;
+  function noise(dur, vol, freq, type) {
+    const c = ensure();
+    if (!c) return;
+    if (!noiseBuf) {
+      noiseBuf = c.createBuffer(1, c.sampleRate * 0.5, c.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const src = c.createBufferSource(); src.buffer = noiseBuf;
+    const f = c.createBiquadFilter(); f.type = type || 'bandpass'; f.frequency.value = freq || 1800;
+    const g = c.createGain(); const now = c.currentTime;
+    g.gain.setValueAtTime(vol || 0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    src.start(now); src.stop(now + dur + 0.02);
+  }
+
   function tone(freq, dur, type, vol, slideTo) {
     const c = ensure();
     if (!c) return;
@@ -96,7 +114,20 @@
         setTimeout(() => tone(f, 0.22, 'triangle', 0.16), i * 75);
       });
     },
-    hit() { tone(190, 0.05, 'square', 0.04, 110); },
+    hit() { tone(190, 0.05, 'square', 0.04, 110); },    // v1.4.1 layered SFX
+    summon() { noise(0.18, 0.07, 2400, 'highpass'); tone(392, 0.10, 'triangle', 0.10, 784); setTimeout(() => tone(1175, 0.16, 'sine', 0.08, 1568), 70); },
+    mergeFx(tier) {
+      noise(0.22, 0.09, 1200);
+      const base = 440 * Math.pow(1.06, Math.min(7, tier || 2));
+      [1, 1.25, 1.5, 2].forEach((m, i) => setTimeout(() => { tone(base * m, 0.2, 'triangle', 0.13); tone(base * m * 2, 0.12, 'sine', 0.05); }, i * 60));
+      if ((tier || 0) >= 4) setTimeout(() => { tone(base / 2, 0.5, 'sawtooth', 0.06); noise(0.4, 0.06, 600, 'lowpass'); }, 240);
+    },
+    sellFx() { tone(880, 0.07, 'square', 0.05, 1320); setTimeout(() => tone(1318, 0.09, 'square', 0.05, 1760), 55); setTimeout(() => noise(0.12, 0.04, 5000, 'highpass'), 90); },
+    bossIntro() { tone(70, 0.9, 'sawtooth', 0.12, 55); tone(73, 0.9, 'sawtooth', 0.08, 50); setTimeout(() => noise(0.5, 0.10, 300, 'lowpass'), 300); },
+    bossDefeat() { noise(0.6, 0.14, 400, 'lowpass'); tone(120, 0.6, 'sawtooth', 0.10, 40); [659, 784, 988, 1318].forEach((f, i) => setTimeout(() => tone(f, 0.25, 'triangle', 0.12), 200 + i * 90)); },
+    star(i) { tone([784, 988, 1318][i] || 1318, 0.28, 'triangle', 0.14); tone(([784, 988, 1318][i] || 1318) * 2, 0.18, 'sine', 0.05); },
+    fanfare() { noise(0.3, 0.05, 3000, 'highpass'); [523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'triangle', 0.12), i * 80)); },
+
     coreHit() { tone(90, 0.22, 'sawtooth', 0.12, 45); tone(140, 0.12, 'square', 0.05, 70); },
     music(mode) {
       if (!enabled) mode = null;

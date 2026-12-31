@@ -432,6 +432,36 @@
   .mp-gl .down, .mp-power .down { color: #f87171; font-weight: 900; }
   .screen-fade { animation: screenFade .28s ease; }
   @keyframes screenFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* v1.4.1 juice */
+  button { transition: transform .08s ease, filter .08s ease, box-shadow .08s ease; }
+  button:active:not(:disabled) { transform: scale(.94); filter: brightness(1.15); }
+  .modal { animation: modalIn .24s cubic-bezier(.2,.9,.3,1.2); }
+  @keyframes modalIn { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+  #menuScreen, #tdApp, #app { animation: screenFade .3s ease; }
+  .merge-zoom { animation: mergeZoom .28s ease; }
+  @keyframes mergeZoom { 0% { transform: scale(1); } 40% { transform: scale(1.035); } 100% { transform: scale(1); } }
+  .boss-moment { position: absolute; left: 0; right: 0; top: 34%; z-index: 8; pointer-events: none; text-align: center; padding: 12px 8px; background: linear-gradient(90deg, rgba(0,0,0,0), rgba(80,8,24,.88), rgba(0,0,0,0)); animation: bossSlide .45s cubic-bezier(.2,.9,.3,1.1); }
+  .boss-moment.defeat { background: linear-gradient(90deg, rgba(0,0,0,0), rgba(90,60,8,.88), rgba(0,0,0,0)); }
+  .boss-moment.hidden { display: none; }
+  .boss-moment small { display: block; letter-spacing: 4px; font-weight: 900; color: #fecaca; font-size: 12px; }
+  .boss-moment.defeat small { color: #fde68a; }
+  .boss-moment b { display: block; font-size: 28px; color: #fff; text-shadow: 0 0 18px rgba(255,77,109,.9), 0 2px 0 #000; }
+  @keyframes bossSlide { from { opacity: 0; transform: translateX(-40px) scaleX(.8); } to { opacity: 1; transform: none; } }
+  .clear-fx { position: absolute; inset: 0; z-index: 9; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: radial-gradient(circle, rgba(10,14,30,.35), rgba(10,14,30,.05)); }
+  .clear-fx.hidden { display: none; }
+  .clear-fx b { font-size: 34px; color: #fde68a; text-shadow: 0 0 22px rgba(251,191,36,.9), 0 3px 0 #000; animation: starPop .4s ease; }
+  .clear-stars span { display: inline-block; font-size: 58px; margin: 0 4px; opacity: 0; transform: scale(.2); animation: starIn .45s cubic-bezier(.2,1.4,.4,1) forwards; }
+  .clear-stars span.on { color: #fbbf24; text-shadow: 0 0 18px rgba(251,191,36,.95), 0 3px 0 #78350f; }
+  .clear-stars span.off { color: #334155; text-shadow: 0 2px 0 #000; }
+  @keyframes starIn { to { opacity: 1; transform: scale(1); } }
+  .sum-stars { font-size: 44px !important; }
+  .sum-stars span { display: inline-block; margin: 0 3px; }
+  .settings-row { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid rgba(148,163,184,.3); border-radius: 12px; }
+  .confetti-piece { position: absolute; top: -12px; width: 7px; height: 11px; border-radius: 1px; animation: confettiFall 1.5s linear forwards; }
+  @keyframes confettiFall { 0% { transform: translateY(0) rotate(0); opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(760px) rotate(540deg); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .merge-zoom { animation: none; } }
+  #tdBtnTraits.hidden, #tdTraitStrip.hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -455,7 +485,7 @@
       <button id="btnMeta" class="gold">⚒️ Meta Forge</button>
       <button id="btnHow">❓ How to Play</button>
     </div>
-    <div class="menu-ver" id="mVer">RuneForge Tactics v1.4 · Offline Ready</div>
+    <div class="menu-ver" id="mVer">RuneForge Tactics v1.4.1 · Offline Ready</div>
   </div>
 </div>
 

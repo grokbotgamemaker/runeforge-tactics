@@ -30,6 +30,9 @@
   let unlockQueue = [];
 
   const vfx = new TA.TdVFX();
+  window.RFT_FX = window.RFT_FX || (() => { try { return Object.assign({ shake: true, damageNumbers: true }, JSON.parse(localStorage.getItem('rft_fx') || '{}')); } catch (e) { return { shake: true, damageNumbers: true }; } })();
+  function saveFx() { try { localStorage.setItem('rft_fx', JSON.stringify(window.RFT_FX)); } catch (e) {} }
+  function fxOn(key) { return !(window.RFT_FX && window.RFT_FX[key] === false); }
   let tdShake = 0;
   const canvas = $('tdArena');
   const ctx = canvas.getContext('2d');
@@ -55,6 +58,12 @@
       else localStorage.removeItem(KEY_TD_RUN);
     } catch (e) {}
   }
+
+  // v1.4.1: persist the run when the page is hidden or closed, so resume returns to the exact wave
+  const autoSave = () => { if (tdRun && !tdRun.over && tdPhase !== 'idle') saveTdRun(); };
+  window.addEventListener('pagehide', autoSave);
+  window.addEventListener('beforeunload', autoSave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoSave(); });
 
   function showTdBanner(txt, ms, troopId, tier) {
     const b = $('tdBanner');
@@ -262,7 +271,7 @@
     const matches = [];
     tdRun.slots.forEach((o, i) => { if (o && i !== selectedSlot && o.troopId === h.troopId && o.tier === h.tier && h.tier < TD.MAX_TIER) matches.push(i); });
     const squadTxt = st.squadCopies > 1 ? ` · 👥 Squad ×${st.squadCopies} (+${Math.round(st.squadBonus * 100)}%)` : '';
-    let html = `<div class="mp-role">${role.icon} ${role.name} · 📏 ${role.range} range${squadTxt}</div>`;
+    let html = `<div class="mp-role">${role.icon} ${role.name} · 📏 ${role.range} range${squadTxt}${st.rallyBonus ? ` · 🚩 Rally (+${Math.round(st.rallyBonus * 100)}%)` : ''}</div>`;
     if (matches.length) {
       const pv = TS.previewMerge(tdRun, selectedSlot, matches[0]);
       if (pv) {
@@ -583,6 +592,10 @@
       <div class="card-row"><b>Active Run Augments</b><div class="tier-pills">${augs}</div></div>
       <button id="tdPResume" class="primary">▶ Resume</button>
       <button id="tdPSound">${SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF'}</button>
+      <div class="settings-row"><b>⚙️ Settings</b>
+        <button id="tdPShake">${fxOn('shake') ? '📳 Screen Shake: ON' : '📳 Screen Shake: OFF'}</button>
+        <button id="tdPDmg">${fxOn('damageNumbers') ? '🔢 Damage Numbers: ON' : '🔢 Damage Numbers: OFF'}</button>
+      </div>
       <button id="tdPTraits" class="blue">🛡️ Trait Guide</button>
       <button id="tdPHow">❓ How to Play</button>
       <button id="tdPSaveMenu">💾 Save &amp; Main Menu</button>
@@ -594,6 +607,8 @@
       const m = getMeta(); m.sound = !SFX.isEnabled(); SFX.setEnabled(m.sound); saveMeta(m);
       $('tdPSound').textContent = SFX.isEnabled() ? '🔊 Sound: ON' : '🔇 Sound: OFF';
     };
+    $('tdPShake').onclick = () => { SFX.tap(); window.RFT_FX.shake = !fxOn('shake'); saveFx(); $('tdPShake').textContent = fxOn('shake') ? '📳 Screen Shake: ON' : '📳 Screen Shake: OFF'; };
+    $('tdPDmg').onclick = () => { SFX.tap(); window.RFT_FX.damageNumbers = !fxOn('damageNumbers'); saveFx(); if (!window.RFT_FX.damageNumbers) vfx.items = vfx.items.filter(v => v.kind !== 'dmg'); $('tdPDmg').textContent = fxOn('damageNumbers') ? '🔢 Damage Numbers: ON' : '🔢 Damage Numbers: OFF'; };
     $('tdPTraits').onclick = () => { SFX.tap(); openTdTraitsModal(); };
     $('tdPHow').onclick = () => { SFX.tap(); window.RFT_APP.openHowModal(); };
     $('tdPSaveMenu').onclick = () => { SFX.tap(); closeModal(true); exitToMenu(); };
@@ -613,6 +628,28 @@
       </div>`;
     }).join('');
     openModal('Runic Traits (2 / 4 / 6)', html);
+  }
+
+  function celebrateLevelClear(done) {
+    const wrap = canvas.parentElement;
+    let el = document.getElementById('tdClearFx');
+    if (!el) { el = document.createElement('div'); el.id = 'tdClearFx'; wrap.appendChild(el); }
+    const stars = starsFor(tdRun);
+    el.className = 'clear-fx';
+    el.innerHTML = `<b>🏆 LEVEL CLEAR!</b><div class="clear-stars">${[1, 2, 3].map(i => `<span class="${i <= stars ? 'on' : 'off'}" style="animation-delay:${0.35 + i * 0.38}s">★</span>`).join('')}</div>`;
+    if (tdLayout) vfx.spawnConfetti(tdLayout, 90);
+    SFX.fanfare && SFX.fanfare();
+    for (let i = 0; i < stars; i++) setTimeout(() => SFX.star && SFX.star(i), 450 + i * 380);
+    const boss = document.getElementById('tdBossMoment');
+    if (boss) boss.className = 'boss-moment hidden';
+    if (vfx.items) vfx.items = vfx.items.filter(v => v.kind === 'confetti');
+    const cols = ['#fbbf24', '#f472b6', '#5eead4', '#a78bfa', '#f87171', '#fef08a', '#38bdf8'];
+    let conf = '';
+    for (let k = 0; k < 48; k++) {
+      conf += `<i class="confetti-piece" style="left:${(k * 37) % 100}%;background:${cols[k % cols.length]};animation-delay:${(k % 9) * 0.06}s;animation-duration:${1.3 + (k % 7) * 0.13}s"></i>`;
+    }
+    el.insertAdjacentHTML('beforeend', conf);
+    setTimeout(() => { el.className = 'clear-fx hidden'; done(); }, 2300);
   }
 
   function finishTdRun(wonCampaign) {
@@ -697,7 +734,8 @@
       if (res.reason === 'full') showTdBanner('All 18 tiles full! Merge or sell a hero.', 1400);
       return;
     }
-    SFX.buy();
+    (SFX.summon || SFX.buy)();
+    if (tdLayout && res.slotIdx !== undefined) vfx.spawnSummon(tdLayout, res.slotIdx, res.hero.tier || 1);
     const td = TD.TD_TIERS[res.hero.tier];
     showTdBanner(`Summoned ${td.short} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.hero.tier);
     saveTdRun();
@@ -736,8 +774,10 @@
     const wData = TS.generateRunWave(tdRun);
     waveSim = new TS.TdWaveSim(tdRun, wData);
     tdPhase = 'wave';
+    saveTdRun();
     SFX.tap();
-    showTdBanner(wData.isBoss ? `👑 BOSS WAVE ${tdRun.wave}: ${wData.name}!` : `Wave ${tdRun.wave} Incoming!`, 1500);
+    if (wData.isBoss) { showBossMoment('intro', wData.name); SFX.bossIntro && SFX.bossIntro(); }
+    else showTdBanner(`Wave ${tdRun.wave} Incoming!`, 1500);
     renderTdUI();
   }
 
@@ -757,12 +797,28 @@
   $('tdBtnSelSell').addEventListener('click', () => {
     if (selectedSlot < 0) return;
     const val = TS.sellHero(tdRun, selectedSlot);
-    if (val > 0) { SFX.sell(); showTdBanner(`Sold +${val}⚡`, 1000); selectedSlot = -1; saveTdRun(); renderTdUI(); }
+    if (val > 0) { (SFX.sellFx || SFX.sell)(); showTdBanner(`Sold +${val}⚡`, 1000); selectedSlot = -1; saveTdRun(); renderTdUI(); }
   });
 
   function tdCanvasPt(e) {
     const r = canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function mergeZoom() {
+    if (!fxOn('shake')) return;
+    const wrap = canvas.parentElement;
+    wrap.classList.remove('merge-zoom');
+    void wrap.offsetWidth;
+    wrap.classList.add('merge-zoom');
+  }
+  function showBossMoment(kind, name) {
+    let el = document.getElementById('tdBossMoment');
+    if (!el) { el = document.createElement('div'); el.id = 'tdBossMoment'; canvas.parentElement.appendChild(el); }
+    el.className = 'boss-moment ' + kind;
+    el.innerHTML = kind === 'intro' ? `<small>⚠️ BOSS INCOMING</small><b>👑 ${name}</b>` : `<small>BOSS DEFEATED</small><b>💥 ${name || 'Boss'} falls!</b>`;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = 'boss-moment hidden'; }, kind === 'intro' ? 2200 : 1800);
   }
 
   function handleMergeOrMoveResult(res) {
@@ -772,6 +828,8 @@
       else if (res.newTier > 4) { SFX.merge3(); showTdBanner(`${TD.TD_TIERS[res.newTier].name.toUpperCase()} ${D.TROOP_MAP[res.hero.troopId].name}!${res.redReward ? ' FREE POWER-UP!' : ''}`, 2000, res.hero.troopId, res.newTier); }
       else { SFX.merge2(); showTdBanner(`${TD.TD_TIERS[res.newTier].name} ${D.TROOP_MAP[res.hero.troopId].name}!`, 1300, res.hero.troopId, res.newTier); }
       if (tdLayout) vfx.spawnMerge(tdLayout, res.slotIdx, res.newTier);
+      if (SFX.mergeFx) SFX.mergeFx(res.newTier);
+      mergeZoom();
       checkAndCelebrateUnlocks();
       if (tdRun.pendingChoice && !unlockQueue.length) openTdChoiceModal();
     } else {
@@ -782,7 +840,7 @@
   }
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (!tdRun || !tdLayout || tdPhase === 'idle' || tdPhase === 'summary') return;
+    if (!tdRun || !tdLayout || tdPhase === 'idle' || tdPhase === 'summary' || tdPhase === 'celebrate') return;
     const pt = tdCanvasPt(e);
     const slot = TA.pixelToSlot(tdLayout, pt.x, pt.y);
     if (slot < 0) { selectedSlot = -1; renderTdSelBar(); return; }
@@ -837,6 +895,7 @@
   });
 
   // ---- Main Loop ----
+  let bossFinale = false;
   let lastT = performance.now();
   function tdLoop(ts) {
     const dt = Math.min(0.05, (ts - lastT) / 1000);
@@ -854,6 +913,13 @@
           waveSim.step(dt);
           if (waveSim.events.length && tdLayout) {
             for (const ev of waveSim.events) {
+              if (ev.type === 'die' && ev.isBoss && !waveSim._bossDefeatShown) {
+                waveSim._bossDefeatShown = true;
+                showBossMoment('defeat', ev.bossName || (waveSim.waveData && waveSim.waveData.name));
+                SFX.bossDefeat && SFX.bossDefeat();
+                if (tdLayout) vfx.spawnConfetti(tdLayout, 40);
+                if (fxOn('shake')) tdShake = Math.max(tdShake, 0.4);
+              }
               if (ev.type === 'core_hit') { tdShake = Math.min(0.45, tdShake + (ev.val >= 3 ? 0.32 : 0.16)); SFX.coreHit && SFX.coreHit(); }
             }
             vfx.ingest(waveSim.events, tdLayout);
@@ -867,12 +933,35 @@
 
       if (waveSim.done) {
         const res = { cleared: tdRun.hp > 0, coreHits: waveSim.coreHits, bossKilled: waveSim.bossKilled };
+        const bossDefeatShown = !!waveSim._bossDefeatShown;
         waveSim = null;
         const out = TS.resolveTdWave(tdRun, res);
         saveTdRun();
         if (out.levelCleared) {
           SFX.win();
+          // Save rewards immediately, then play the celebration over the completed run.
           finishTdRun(true);
+          const finishedRun = tdRun;
+          const beginClear = () => {
+            bossFinale = false;
+            if (tdRun !== finishedRun || tdPhase !== 'summary') {
+              document.getElementById('modalBg').style.visibility = '';
+              return;
+            }
+            celebrateLevelClear(() => {
+              const mb = document.getElementById('modalBg');
+              if (mb) mb.style.visibility = '';
+            });
+          };
+          if (bossDefeatShown) {
+            // Let the final boss defeat remain visible before the level-clear celebration.
+            bossFinale = true;
+            vfx.items = vfx.items.filter(v => v.kind !== 'dmg');
+            const bossEl = document.getElementById('tdBossMoment');
+            if (bossEl) { clearTimeout(bossEl._t); bossEl.className = 'boss-moment defeat'; }
+            setTimeout(beginClear, 1100);
+          } else beginClear();
+          document.getElementById('modalBg').style.visibility = 'hidden';
         } else if (out.over) {
           SFX.lose();
           finishTdRun(false);
@@ -889,7 +978,7 @@
       }
     }
 
-    if (tdLayout && tdRun && (tdPhase === 'prep' || tdPhase === 'wave')) {
+    if (tdLayout && tdRun && (tdPhase === 'prep' || tdPhase === 'wave' || tdPhase === 'celebrate' || (tdPhase === 'summary' && (bossFinale || document.querySelector('#tdClearFx:not(.hidden)'))))) {
       const selStats = (selectedSlot >= 0 && tdRun.slots[selectedSlot]) ? TS.computeHeroStats(tdRun, selectedSlot) : null;
       const dg = (dragSlot >= 0 && dragMoved && tdRun.slots[dragSlot])
         ? { troopId: tdRun.slots[dragSlot].troopId, tier: tdRun.slots[dragSlot].tier, x: dragCur.x, y: dragCur.y }
@@ -897,6 +986,7 @@
       ctx.save();
       if (tdShake > 0) {
         tdShake = Math.max(0, tdShake - dt);
+        if (!fxOn('shake')) tdShake = 0;
         const amp = tdShake * 14 * (window.devicePixelRatio ? Math.min(2, window.devicePixelRatio) : 1);
         ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
       }
